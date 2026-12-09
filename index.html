@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Зомби в доме — онлайн настольная игра</title>
+<meta name="description" content="Хоррор-версия настольной игры «Зомби в доме»: 2–5 игроков, онлайн и против компьютера. Найдите ключ и канистру и сбегите из дома.">
+<link rel="icon" href="img/zombie.jpg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Creepster&family=Special+Elite&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<section id="menu" class="screen active">
+  <div class="hero" style="background-image:linear-gradient(#0008,#000d),url(img/title.jpg)">
+    <h1>ЗОМБИ В ДОМЕ</h1>
+    <p class="tag">Найдите ключ. Найдите бензин. Выживите.</p>
+    <div class="menu-btns">
+      <button class="big" id="b-solo">Играть с компьютером</button>
+      <button class="big" id="b-host">Создать онлайн-комнату</button>
+      <div class="join">
+        <input id="join-code" maxlength="5" placeholder="КОД" autocomplete="off">
+        <button class="big" id="b-join">Войти по коду</button>
+      </div>
+      <button class="ghost" id="b-rules">Правила игры</button>
+    </div>
+    <p class="fine">2–5 игроков · люди и боты · партия от 30 минут</p>
+  </div>
+</section>
+
+<section id="lobby" class="screen">
+  <div class="panel-wide">
+    <h2>Лобби</h2>
+    <div id="lobby-online" class="online hidden">
+      Код комнаты: <b id="room-code">-----</b>
+      <button class="ghost sm" id="copy-link">Скопировать ссылку</button>
+      <div class="muted">Отправьте ссылку друзьям. Поставьте у места «Человек», чтобы он мог войти.</div>
+    </div>
+    <div id="seats"></div>
+    <div class="row-btns">
+      <button class="big" id="b-start">Начать игру</button>
+      <button class="ghost" id="b-back">Выйти</button>
+    </div>
+    <div id="lobby-msg" class="muted"></div>
+  </div>
+</section>
+
+<section id="game" class="screen">
+  <div class="layout">
+    <div class="board-wrap">
+      <div id="board">
+        <div id="grid"></div>
+        <svg id="walls" viewBox="0 0 12 12" preserveAspectRatio="none"></svg>
+        <div id="labels"></div>
+      </div>
+    </div>
+    <aside id="side">
+      <div id="turnbar"></div>
+      <div id="spinbox">
+        <div id="wheel"><div id="arrow"></div></div>
+        <div id="spinres">—</div>
+      </div>
+      <div id="hint"></div>
+      <div id="actions"></div>
+      <div id="players"></div>
+      <div id="inv"></div>
+      <div id="log"></div>
+      <div class="side-btns">
+        <button class="ghost sm" id="b-rules2">Правила</button>
+        <button class="ghost sm" id="b-leave">Выйти</button>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<div id="modal" class="modal hidden"><div class="modal-card"><div id="modal-body"></div><button class="big" id="modal-ok">Понятно</button></div></div>
+<div id="toast"></div>
+
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,480 @@
+/* Зомби в доме — интерфейс, лобби, онлайн (WebRTC через PeerJS). Хост авторитетен, боты работают на хосте. */
+(function () {
+  'use strict';
+  var Z = window.ZVD;
+  var COLORS = ['#e74c3c', '#3498db', '#f1c40f', '#2ecc71', '#b36bd6'];
+  var BOT_NAMES = ['Кирилл-бот', 'Лена-бот', 'Дима-бот', 'Оля-бот', 'Паша-бот'];
+  var $ = function (id) { return document.getElementById(id); };
+  var el = function (tag, cls, html) { var e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+
+  var mode = 'none';          // 'host' | 'client'
+  var online = false;
+  var S = null;               // полное состояние (только у хоста)
+  var G = null;               // публичный вид
+  var mySeat = 0;
+  var lobby = null;           // {seats:[{type,name,char,token,connId}]}
+  var peer = null, conns = {}, hostConn = null;
+  var botTimer = null, selMon = null, lastSpinId = 0, firstRender = true;
+  var myToken = sessionStorage.getItem('zvd-token') || (Math.random().toString(36).slice(2) + Date.now().toString(36));
+  sessionStorage.setItem('zvd-token', myToken);
+
+  function show(id) { document.querySelectorAll('.screen').forEach(function (s) { s.classList.remove('active'); }); $(id).classList.add('active'); window.scrollTo(0, 0); }
+  function toast(m) { var t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(function () { t.classList.remove('on'); }, 2400); }
+  function modal(html, cb) { $('modal-body').innerHTML = html; $('modal').classList.remove('hidden'); $('modal-ok').onclick = function () { $('modal').classList.add('hidden'); cb && cb(); }; }
+
+  // ---------------- меню ----------------
+  var RULES = '<h3>Правила</h3><p><b>Цель:</b> найти в доме или рядом ключ от красной машины (правый верхний угол) и канистру с бензином, принести их к машине и уехать.</p>' +
+    '<ul><li>Все игроки стартуют на жёлтой машине (левый нижний угол). Ходите по очереди: крутите вертушку и идите на столько клеток, по прямой (по диагонали нельзя). Через стены нельзя — только через двери и окна.</li>' +
+    '<li>Закрытые карточки лежат на клетках. Дошли до закрытой — остановитесь и откройте: вещь забираете, монстр сразу нападает.</li>' +
+    '<li><b>Бой:</b> вертушка показывает ⚔ (убьёте холодным оружием: нож, топор, арбалет), 🎯 (огнестрел: пистолет, автомат, дробовик), 🦷 (теряете жизнь), 🏃 (убегаете и ещё раз крутите на ход). Нет подходящего оружия — крутится снова. Гранатой можно убить любого монстра, кроме босса; Болотный ужас умирает только от гранатомёта.</li>' +
+    '<li>Съеденный игрок оставляет вещи на клетке и дальше играет за монстров: двигает открытые карточки монстров и нападает на живых. Зомби −1 к броску, пёс +1.</li>' +
+    '<li><b>Доски:</b> пройдя через дверь или окно, можно забить его — монстры и вы сами через него не пройдёте. Монстр у досок крутит вертушку: 🦷 — доски сломаны. Игрок может выбить доски оружием или гранатой.</li>' +
+    '<li>Найденные друзья (карточки персонажей) — запасные жизни: когда вас съедят, вы продолжите ими.</li>' +
+    '<li>Игроки, стоящие рядом в конце хода, могут передавать вещи. Аптечка +1 жизнь (Настя +2).</li></ul>' +
+    '<p style="color:#8a9285">Игра по мотивам настольной «Зомби в доме». Иллюстрации сгенерированы в ComfyUI.</p>';
+  $('b-rules').onclick = $('b-rules2').onclick = function () { modal(RULES); };
+  $('b-solo').onclick = function () { startLobby(false); };
+  $('b-host').onclick = function () { startLobby(true); };
+  $('b-join').onclick = function () { joinRoom($('join-code').value.trim().toUpperCase()); };
+  $('b-back').onclick = $('b-leave').onclick = leave;
+  var q = new URLSearchParams(location.search).get('room');
+  if (q) { $('join-code').value = q.toUpperCase(); }
+
+  function leave() {
+    clearTimeout(botTimer);
+    try { if (peer) peer.destroy(); } catch (e) { }
+    peer = null; conns = {}; hostConn = null; mode = 'none'; online = false; S = null; G = null; lobby = null; firstRender = true;
+    show('menu');
+  }
+
+  // ---------------- лобби ----------------
+  function freeChar(taken) { return Z.CHAR_IDS.filter(function (c) { return taken.indexOf(c) < 0; })[0]; }
+  function startLobby(isOnline) {
+    mode = 'host'; online = isOnline; mySeat = 0;
+    lobby = { seats: [
+      { type: 'human', name: sessionStorage.getItem('zvd-name') || 'Игрок', char: 'sasha', token: myToken, connId: 'host' },
+      { type: 'bot', name: BOT_NAMES[0], char: 'nastya' },
+      { type: 'empty', name: BOT_NAMES[1], char: 'nadya' },
+      { type: 'empty', name: BOT_NAMES[2], char: 'max' },
+      { type: 'empty', name: BOT_NAMES[3], char: 'boris' }
+    ] };
+    $('lobby-online').classList.toggle('hidden', !isOnline);
+    show('lobby'); renderLobby();
+    if (isOnline) openPeerHost();
+  }
+  function makeCode() { var a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', c = ''; for (var i = 0; i < 5; i++) c += a[Math.floor(Math.random() * a.length)]; return c; }
+  function openPeerHost(tries) {
+    var code = makeCode();
+    $('room-code').textContent = code;
+    if (typeof Peer === 'undefined') { $('lobby-msg').textContent = 'Не загрузилась библиотека PeerJS: онлайн недоступен (нужен интернет).'; return; }
+    peer = new Peer('zvd-' + code);
+    peer.on('open', function () { $('lobby-msg').textContent = 'Комната открыта. Ждём игроков…'; });
+    peer.on('error', function (e) {
+      if (e.type === 'unavailable-id' && (tries || 0) < 5) { try { peer.destroy(); } catch (x) { } openPeerHost((tries || 0) + 1); }
+      else $('lobby-msg').textContent = 'Ошибка сети: ' + e.type;
+    });
+    peer.on('connection', function (conn) {
+      conn.on('data', function (m) { hostGot(conn, m); });
+      conn.on('close', function () { hostLost(conn); });
+    });
+    $('copy-link').onclick = function () {
+      var url = location.origin + location.pathname + '?room=' + code;
+      (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(function () { toast('Ссылка скопирована'); }, function () { prompt('Ссылка:', url); });
+    };
+  }
+  function lobbyPublic() {
+    return { seats: lobby.seats.map(function (s) { return { type: s.type, name: s.name, char: s.char, taken: !!s.connId }; }) };
+  }
+  function bcast(m) { Object.keys(conns).forEach(function (k) { try { conns[k].send(m); } catch (e) { } }); }
+  function lobbyChanged() { renderLobby(); bcast({ t: 'lobby', lobby: lobbyPublic() }); }
+
+  function renderLobby() {
+    var box = $('seats'); box.innerHTML = '';
+    var L = mode === 'host' ? lobby : lobby;
+    var host = mode === 'host';
+    L.seats.forEach(function (s, i) {
+      var row = el('div', 'seat'); row.style.setProperty('--c', COLORS[i]);
+      var img = el('img'); img.src = 'img/' + s.char + '.jpg'; row.appendChild(img);
+      var nm = el('div', 'nm');
+      var mine = host ? i === 0 : i === mySeat;
+      var typeSel = null;
+      if (host && i > 0) {
+        typeSel = el('select');
+        [['human', 'Человек (онлайн)'], ['bot', 'Компьютер'], ['empty', 'Пусто']].forEach(function (o) {
+          var op = el('option', null, o[1]); op.value = o[0]; if (s.type === o[0]) op.selected = true; typeSel.appendChild(op);
+        });
+        if (!online) typeSel.querySelector('option[value=human]').remove();
+        typeSel.onchange = function () {
+          if (s.connId && s.connId !== 'host' && typeSel.value !== 'human') { try { conns[s.connId].close(); } catch (e) { } s.connId = null; }
+          s.type = typeSel.value; if (s.type === 'bot') s.name = BOT_NAMES[i - 1]; lobbyChanged();
+        };
+        nm.appendChild(typeSel);
+      }
+      var title = el('div');
+      if (s.type === 'human') {
+        if (mine) {
+          var inp = el('input'); inp.value = s.name; inp.maxLength = 14;
+          inp.oninput = function () { if (host) { s.name = inp.value || 'Игрок'; sessionStorage.setItem('zvd-name', s.name); bcast({ t: 'lobby', lobby: lobbyPublic() }); } else hostConn.send({ t: 'name', name: inp.value || 'Игрок' }); };
+          title.appendChild(inp);
+        } else title.innerHTML = '<b>' + esc(s.name) + '</b>' + ((host ? s.connId : s.taken) ? '' : ' <span class="muted">— ждём игрока…</span>');
+      } else if (s.type === 'bot') title.innerHTML = '<b>' + esc(s.name) + '</b> <span class="muted">компьютер</span>';
+      else title.innerHTML = '<span class="muted">пусто</span>';
+      nm.appendChild(title);
+      if (s.type !== 'empty') {
+        var csel = el('select');
+        Z.CHAR_IDS.forEach(function (c) {
+          var op = el('option', null, Z.CHARS[c].name + ' — ' + Z.CHARS[c].perk); op.value = c;
+          var tk = L.seats.some(function (o, j) { return j !== i && o.type !== 'empty' && o.char === c; });
+          if (tk) op.disabled = true; if (s.char === c) op.selected = true; csel.appendChild(op);
+        });
+        var canEdit = host ? (s.type === 'bot' || mine) : mine;
+        csel.disabled = !canEdit;
+        csel.onchange = function () { if (host) { s.char = csel.value; lobbyChanged(); } else hostConn.send({ t: 'char', char: csel.value }); };
+        nm.appendChild(csel);
+      }
+      row.appendChild(nm); box.appendChild(row);
+    });
+    $('b-start').disabled = !host;
+    $('b-start').textContent = host ? 'Начать игру' : 'Ждём, когда хозяин начнёт…';
+  }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+  $('b-start').onclick = function () {
+    var cfg = [];
+    lobby.seats.forEach(function (s) {
+      if (s.type === 'human' && (s.connId)) cfg.push({ name: s.name, type: 'human', char: s.char, token: s.token, connId: s.connId, connected: true });
+      else if (s.type === 'bot') cfg.push({ name: s.name, type: 'bot', char: s.char });
+    });
+    if (cfg.length < 2) return toast('Нужно минимум 2 игрока (добавьте компьютер)');
+    // сопоставим места: seatIndex в игре = порядок в cfg
+    var map = {}; var k = 0;
+    lobby.seats.forEach(function (s) { if ((s.type === 'human' && s.connId) || s.type === 'bot') { if (s.connId) map[s.connId] = k; k++; } });
+    seatByConn = map;
+    mySeat = map.host;
+    S = Z.newGame(cfg);
+    S.seats.forEach(function (st, i) { if (st.type === 'human') { var cid = Object.keys(map).filter(function (c) { return map[c] === i; })[0]; st.connId = cid; } });
+    firstRender = true;
+    Object.keys(conns).forEach(function (cid) { if (map[cid] !== undefined) conns[cid].send({ t: 'start', seat: map[cid] }); });
+    show('game'); afterChange();
+  };
+  var seatByConn = {};
+
+  // ---------------- сеть: хост ----------------
+  function hostGot(conn, m) {
+    var cid = conn.peer;
+    if (m.t === 'hello') {
+      if (S) { // реконнект по токену
+        var st = S.seats.filter(function (x) { return x.token === m.token && x.type !== 'bot-fixed'; })[0];
+        if (st) { st.type = 'human'; st.connId = cid; st.connected = true; conns[cid] = conn; seatByConn[cid] = st.id; conn.send({ t: 'start', seat: st.id }); log('Игрок ' + st.name + ' вернулся.'); afterChange(); return; }
+        conn.send({ t: 'full' }); return;
+      }
+      var i = lobby.seats.findIndex(function (s) { return s.type === 'human' && !s.connId; });
+      if (i < 0) { conn.send({ t: 'full' }); return; }
+      var seat = lobby.seats[i]; seat.connId = cid; seat.token = m.token; seat.name = m.name || 'Игрок';
+      var taken = lobby.seats.map(function (s, j) { return j !== i && s.type !== 'empty' ? s.char : null; });
+      if (taken.indexOf(seat.char) >= 0) seat.char = freeChar(taken);
+      conns[cid] = conn; conn.send({ t: 'welcome', seat: i });
+      lobbyChanged(); return;
+    }
+    var idx = lobby ? lobby.seats.findIndex(function (s) { return s.connId === cid; }) : -1;
+    if (!S && idx >= 0) {
+      if (m.t === 'name') { lobby.seats[idx].name = String(m.name).slice(0, 14); lobbyChanged(); }
+      if (m.t === 'char') {
+        var taken2 = lobby.seats.some(function (o, j) { return j !== idx && o.type !== 'empty' && o.char === m.char; });
+        if (!taken2 && Z.CHARS[m.char]) { lobby.seats[idx].char = m.char; lobbyChanged(); }
+      }
+    }
+    if (m.t === 'action' && S) {
+      var sid = seatByConn[cid];
+      if (sid === undefined) return;
+      var r = Z.applyAction(S, sid, m.a);
+      if (!r.ok) { try { conn.send({ t: 'err', msg: r.err }); } catch (e) { } return; }
+      afterChange();
+    }
+  }
+  function hostLost(conn) {
+    var cid = conn.peer; delete conns[cid];
+    if (S) {
+      var sid = seatByConn[cid];
+      if (sid !== undefined) { var st = S.seats[sid]; st.connected = false; st.type = 'bot'; log(st.name + ' отключился — играет компьютер.'); afterChange(); }
+    } else if (lobby) {
+      lobby.seats.forEach(function (s) { if (s.connId === cid) { s.connId = null; } });
+      lobbyChanged();
+    }
+  }
+  function log(m) { if (S) S.log.push(m); }
+
+  // ---------------- сеть: клиент ----------------
+  function joinRoom(code) {
+    if (code.length < 4) return toast('Введите код комнаты');
+    if (typeof Peer === 'undefined') return toast('Онлайн недоступен: PeerJS не загрузился');
+    mode = 'client'; online = true;
+    peer = new Peer();
+    peer.on('open', function () {
+      hostConn = peer.connect('zvd-' + code, { reliable: true });
+      var to = setTimeout(function () { toast('Комната не найдена'); leave(); }, 9000);
+      hostConn.on('open', function () { clearTimeout(to); hostConn.send({ t: 'hello', name: sessionStorage.getItem('zvd-name') || 'Игрок', token: myToken }); });
+      hostConn.on('data', clientGot);
+      hostConn.on('close', function () { if (mode === 'client') { toast('Связь с хозяином потеряна'); leave(); } });
+    });
+    peer.on('error', function (e) { toast('Ошибка сети: ' + e.type); if (!hostConn || !hostConn.open) leave(); });
+  }
+  function clientGot(m) {
+    if (m.t === 'full') { toast('Комната занята или игра уже идёт'); return leave(); }
+    if (m.t === 'welcome') { mySeat = m.seat; lobby = lobby || { seats: [] }; $('lobby-online').classList.add('hidden'); show('lobby'); }
+    if (m.t === 'lobby') { lobby = m.lobby; if (!$('lobby').classList.contains('active') && !G) show('lobby'); renderLobby(); }
+    if (m.t === 'start') { mySeat = m.seat; firstRender = true; show('game'); }
+    if (m.t === 'state') { G = m.state; render(); }
+    if (m.t === 'err') toast(m.msg);
+  }
+
+  // ---------------- игра: общий цикл ----------------
+  function act(a) {
+    if (mode === 'client') return hostConn.send({ t: 'action', a: a });
+    var r = Z.applyAction(S, mySeat, a);
+    if (!r.ok) return toast(r.err);
+    afterChange();
+  }
+  function afterChange() {
+    G = Z.viewFor(S);
+    bcast({ t: 'state', state: G });
+    render();
+    scheduleBot();
+  }
+  function scheduleBot() {
+    clearTimeout(botTimer);
+    if (!S || S.phase === 'over') return;
+    var seat = S.seats[S.actor];
+    if (seat.type !== 'bot') return;
+    botTimer = setTimeout(function () {
+      if (!S || S.phase === 'over') return;
+      var a = Z.botAct(S);
+      if (!a) return;
+      var r = Z.applyAction(S, S.actor, a);
+      if (!r.ok) { console.warn('bot error', r.err, a); a = { t: 'endTurn' }; Z.applyAction(S, S.actor, a); }
+      afterChange();
+    }, S.spin && S.spin.id !== lastSpinId ? 1800 : 1100);
+  }
+
+  // ---------------- рендер ----------------
+  var built = false;
+  function buildBoard() {
+    var grid = $('grid'); grid.innerHTML = '';
+    for (var i = 0; i < 144; i++) {
+      var c = el('div', 'cell reg-' + Z.region(i)); c.dataset.i = i;
+      if (Z.isStart(i)) { c.classList.add('start'); }
+      if (Z.isCar(i)) { c.classList.add('car'); }
+      c.onclick = (function (ii) { return function () { cellClick(ii); }; })(i);
+      grid.appendChild(c);
+    }
+    var NS = 'http://www.w3.org/2000/svg', svg = $('walls'); svg.innerHTML = '';
+    function line(x1, y1, x2, y2, cls, col, w) { var l = document.createElementNS(NS, 'line'); l.setAttribute('x1', x1); l.setAttribute('y1', y1); l.setAttribute('x2', x2); l.setAttribute('y2', y2); l.setAttribute('stroke', col); l.setAttribute('stroke-width', w); l.setAttribute('stroke-linecap', 'butt'); if (cls) l.setAttribute('class', cls); return l; }
+    var edgeLines = [];
+    for (var r = 0; r < 12; r++) for (var cc = 0; cc < 12; cc++) {
+      var a = Z.idx(r, cc);
+      [[r, cc + 1], [r + 1, cc]].forEach(function (nb, k) {
+        if (nb[0] > 11 || nb[1] > 11) return;
+        var b = Z.idx(nb[0], nb[1]);
+        if (Z.region(a) === Z.region(b)) return;
+        var key = Z.ek(a, b), horiz = k === 0;
+        var x1 = horiz ? cc + 1 : cc, y1 = horiz ? r : r + 1, x2 = horiz ? cc + 1 : cc + 1, y2 = horiz ? r + 1 : r + 1;
+        edgeLines.push({ key: key, x1: x1, y1: y1, x2: x2, y2: y2 });
+      });
+    }
+    edgeLines.forEach(function (e) {
+      var op = G && G.edges[e.key];
+      svg.appendChild(line(e.x1, e.y1, e.x2, e.y2, 'w', '#050505', 0.12));
+      if (op) {
+        var col = op.t === 'd' ? '#c98a3b' : '#7cc7ff';
+        var l = line(e.x1, e.y1, e.x2, e.y2, 'o', col, 0.1); l.setAttribute('data-k', e.key); svg.appendChild(l);
+        var bd = line(e.x1, e.y1, e.x2, e.y2, 'bd', '#6b3b12', 0.16); bd.setAttribute('stroke-dasharray', '0.09 0.07'); bd.setAttribute('data-bk', e.key); bd.style.display = 'none'; svg.appendChild(bd);
+      }
+    });
+    // подписи комнат
+    var lab = $('labels'); lab.innerHTML = '';
+    Object.keys(Z.ROOM_NAMES).forEach(function (ch) {
+      var cells = [];
+      for (var r2 = 0; r2 < 12; r2++) for (var c2 = 0; c2 < 12; c2++) if (Z.ROOMS[r2][c2] === ch) cells.push([r2, c2]);
+      var rr = cells.reduce(function (s, p) { return s + p[0]; }, 0) / cells.length + 0.5, cx = cells.reduce(function (s, p) { return s + p[1]; }, 0) / cells.length + 0.5;
+      var sp = el('span', null, Z.ROOM_NAMES[ch]); sp.style.left = (cx / 12 * 100) + '%'; sp.style.top = (rr / 12 * 100) + '%'; lab.appendChild(sp);
+    });
+    built = true;
+  }
+
+  var ICON = { sword: '⚔ Холодное оружие', aim: '🎯 Прицел', teeth: '🦷 Укус!', run: '🏃 Побег' };
+  function playSpin(sp) {
+    var w = $('wheel'), res = $('spinres');
+    res.textContent = '…';
+    var rot = (w._rot || 0) + 1080 + Math.floor(Math.random() * 360); w._rot = rot; w.style.transform = 'rotate(' + rot + 'deg)';
+    setTimeout(function () { res.textContent = sp.kind === 'num' ? String(sp.val) : ICON[sp.val]; }, 1000);
+  }
+
+  function nameOf(s) { return s.name + ' — ' + Z.CHARS[s.char].name; }
+  function cellMonImg(m) { return 'img/' + m.type + '.jpg'; }
+
+  function render() {
+    if (!G) return;
+    if (!built) buildBoard();
+    var me = G.seats[mySeat];
+    var actor = G.seats[G.actor];
+    // подсветка и клетки
+    var reach = {}, mreach = {}, mvable = {};
+    var myAct = G.actor === mySeat && G.phase !== 'over';
+    if (myAct && G.phase === 'move') reach = Z.reachable(G, mySeat);
+    if (myAct && G.phase === 'mmove') {
+      Z.openMonsters(G).forEach(function (i) { if (Z.monsterCanMove(G, i)) mvable[i] = true; });
+      if (selMon != null && !mvable[selMon]) selMon = null;
+      if (selMon != null) mreach = Z.monsterReach(G, selMon, Z.monStep(G, G.cells[selMon].mon.type, G.mroll));
+    } else selMon = null;
+    var cells = $('grid').children;
+    for (var i = 0; i < 144; i++) {
+      var c = cells[i], d = G.cells[i];
+      c.classList.remove('hl', 'hl-atk', 'hl-mon', 'sel'); c.innerHTML = '';
+      if (reach[i]) c.classList.add('hl');
+      if (mvable[i] && selMon !== i) c.classList.add('hl-mon');
+      if (selMon === i) c.classList.add('sel');
+      if (mreach[i]) c.classList.add(mreach[i].attack ? 'hl-atk' : 'hl');
+      if (Z.isStart(i) && i === Z.idx(11, 0)) c.appendChild(el('div', 'tag2', 'СТАРТ'));
+      if (Z.isCar(i) && i === Z.idx(0, 11)) c.appendChild(el('div', 'tag2', 'ФИНИШ'));
+      if (d.card) { var im = el('img', 'card'); im.src = 'img/back.jpg'; c.appendChild(im); }
+      if (d.mon) { var mi = el('img', 'mon'); mi.src = cellMonImg(d.mon); mi.title = Z.NAMES[d.mon.type]; c.appendChild(mi); }
+      if (d.loot) { var lt = el('div', 'loot', '🎒'); var names = []; Z.ITEM_KEYS.forEach(function (k) { if (d.loot[k] > 0) names.push(Z.NAMES[k] + (d.loot[k] > 1 ? '×' + d.loot[k] : '')); }); lt.title = names.join(', '); c.appendChild(lt); }
+      var here = G.seats.filter(function (s) { return s.role === 'survivor' && s.alive && s.pos === i; });
+      if (here.length) {
+        var tk = el('div', 'toks' + (here.length > 1 ? ' many' : ''));
+        here.forEach(function (s) {
+          var t = el('div', 'token' + (s.id === G.turn ? ' cur' : '')); t.style.setProperty('--c', COLORS[s.id]); t.style.backgroundImage = 'url(img/' + s.char + '.jpg)';
+          t.title = nameOf(s); t.appendChild(el('span', 'b', '♥' + s.hp)); tk.appendChild(t);
+        });
+        c.appendChild(tk);
+      }
+    }
+    // доски на проходах
+    document.querySelectorAll('#walls .bd').forEach(function (l) { var e = G.edges[l.getAttribute('data-bk')]; l.style.display = e && e.boarded ? '' : 'none'; });
+    document.querySelectorAll('#walls .o').forEach(function (l) { var e = G.edges[l.getAttribute('data-k')]; l.style.opacity = e && e.boarded ? .35 : 1; });
+
+    // верхняя полоса
+    var tb = $('turnbar');
+    if (G.phase === 'over') tb.innerHTML = G.winner === 'players' ? '<b>Победа!</b> Выжившие уехали.' : '<b>Монстры победили.</b>';
+    else tb.innerHTML = 'Ходит: <b style="color:' + COLORS[G.turn] + '">' + esc(G.seats[G.turn].name) + '</b>' + (G.seats[G.turn].role === 'monster' ? ' (за монстров)' : '') + (G.actor !== G.turn ? '<br>Действует: <b style="color:' + COLORS[G.actor] + '">' + esc(actor.name) + '</b>' : '');
+
+    // крутилка
+    if (G.spin && G.spin.id !== lastSpinId) { if (!firstRender) playSpin(G.spin); else $('spinres').textContent = G.spin.kind === 'num' ? G.spin.val : ICON[G.spin.val]; lastSpinId = G.spin.id; }
+    firstRender = false;
+
+    renderActions(myAct, me);
+    renderPlayers();
+    renderInv(me);
+    var lg = $('log'); lg.innerHTML = ''; G.log.slice(-30).forEach(function (m) { lg.appendChild(el('div', null, esc(m))); }); lg.scrollTop = 1e6;
+    if (G.phase === 'over' && !render.shown) { render.shown = true; setTimeout(showOver, 900); }
+    if (G.phase !== 'over') render.shown = false;
+  }
+
+  function showOver() {
+    var esc2 = G.seats.filter(function (s) { return s.role === 'escaped'; }).map(function (s) { return s.name; });
+    modal('<h3>' + (G.winner === 'players' ? 'Вы спаслись!' : 'Вас сожрали…') + '</h3><p>' + (esc2.length ? 'Уехали на красной машине: <b>' + esc(esc2.join(', ')) + '</b>.' : 'Никто не выбрался из дома. Побеждают монстры.') + '</p>', function () { });
+  }
+
+  function dirLabel(pos, key) {
+    var ps = key.split('|').map(Number), other = ps[0] === pos ? ps[1] : ps[0];
+    var a = Z.rc(pos), b = Z.rc(other);
+    return b[0] < a[0] ? '↑ вверх' : b[0] > a[0] ? '↓ вниз' : b[1] < a[1] ? '← влево' : '→ вправо';
+  }
+  function btn(txt, fn, cls) { var b = el('button', cls, txt); b.onclick = fn; return b; }
+  function edgeName(k) { return G.edges[k].t === 'w' ? 'окно' : 'дверь'; }
+  function hoverEdge(b, k) { b.onmouseenter = function () { var l = document.querySelector('#walls [data-k="' + k + '"]'); if (l) l.setAttribute('stroke-width', .3); }; b.onmouseleave = function () { var l = document.querySelector('#walls [data-k="' + k + '"]'); if (l) l.setAttribute('stroke-width', .1); }; }
+
+  function renderActions(myAct, me) {
+    var box = $('actions'), hint = $('hint'); box.innerHTML = ''; hint.textContent = '';
+    if (G.phase === 'over') { box.appendChild(btn('В меню', leave, 'main')); return; }
+    if (!myAct) {
+      var who = G.seats[G.actor];
+      hint.textContent = who.type === 'bot' ? who.name + ' думает…' : 'Ждём ход: ' + who.name;
+      return;
+    }
+    var ph = G.phase;
+    var heal = me.inv.medkit > 0 ? btn('💊 Аптечка (' + me.inv.medkit + ')  +' + (me.char === 'nastya' ? 2 : 1) + ' жизнь', function () { act({ t: 'heal' }); }) : null;
+    if (ph === 'roll') {
+      hint.textContent = 'Ваш ход. Крутите вертушку!';
+      box.appendChild(btn('🎲 Крутить вертушку', function () { act({ t: 'roll' }); }, 'main'));
+      Z.adjacentBoarded(G, me.pos).forEach(function (k) {
+        if (Z.hasCold(me) || Z.hasFire(me)) { var b = btn('Пробить доски (' + edgeName(k) + ' ' + dirLabel(me.pos, k) + ') — ваш ход', function () { act({ t: 'breakBoard', edge: k }); }, 'danger'); hoverEdge(b, k); box.appendChild(b); }
+        if (me.inv.grenade > 0) { var b2 = btn('Взорвать доски гранатой (' + dirLabel(me.pos, k) + ')', function () { act({ t: 'breakGrenade', edge: k }); }, 'danger'); hoverEdge(b2, k); box.appendChild(b2); }
+      });
+      if (heal) box.appendChild(heal);
+    } else if (ph === 'move') {
+      hint.textContent = 'Выберите зелёную клетку (до ' + G.moveLeft + ' шагов). Закрытая карточка останавливает.';
+    } else if (ph === 'combat') {
+      var mon = G.cells[G.combat.cell].mon;
+      hint.textContent = mon ? Z.NAMES[mon.type] + ' нападает! У вас ' + me.hp + ' жизн.' : '';
+      box.appendChild(btn('🎲 Крутить вертушку', function () { act({ t: 'spin' }); }, 'main'));
+      if (me.inv.grenade > 0 && mon && mon.type !== 'boss') box.appendChild(btn('💣 Применить гранату (' + me.inv.grenade + ')', function () { act({ t: 'grenade' }); }, 'danger'));
+      if (me.inv.launcher > 0 && mon && mon.type === 'boss') box.appendChild(btn('🚀 Выстрелить из гранатомёта', function () { act({ t: 'launcher' }); }, 'danger'));
+      if (heal) box.appendChild(heal);
+    } else if (ph === 'post') {
+      hint.textContent = 'Конец хода. Можно забить проход или передать вещи соседу.';
+      var o = Z.postOptions(G, me);
+      o.boards.forEach(function (k) { var b = btn('🪵 Забить ' + edgeName(k) + ' (' + dirLabel(me.pos, k) + ')', function () { act({ t: 'board', edge: k }); }); hoverEdge(b, k); box.appendChild(b); });
+      o.give.forEach(function (sid) {
+        Z.ITEM_KEYS.forEach(function (k) {
+          if (me.inv[k] > 0) box.appendChild(btn('🎁 ' + Z.NAMES[k] + ' → ' + G.seats[sid].name, function () { act({ t: 'give', to: sid, item: k }); }));
+        });
+      });
+      box.appendChild(btn('Закончить ход', function () { act({ t: 'endTurn' }); }, 'main'));
+    } else if (ph === 'mroll') {
+      hint.textContent = 'Вы съедены и играете за монстров. Крутите вертушку и двигайте монстра!';
+      box.appendChild(btn('🎲 Крутить вертушку', function () { act({ t: 'mroll' }); }, 'main'));
+      Z.openMonsters(G).forEach(function (i) {
+        Z.adjacentBoarded(G, i).forEach(function (k) {
+          var m = G.cells[i].mon;
+          var b = btn('Ломать доски: ' + Z.NAMES[m.type] + ' (' + dirLabel(i, k) + ')', function () { act({ t: 'mbreak', from: i, edge: k }); }, 'danger'); hoverEdge(b, k); box.appendChild(b);
+        });
+      });
+    } else if (ph === 'mmove') {
+      hint.textContent = 'Выпало ' + G.mroll + '. Нажмите на жёлтого монстра, затем на клетку (красная — нападение).';
+    }
+  }
+
+  function cellClick(i) {
+    if (!G || G.actor !== mySeat) return;
+    if (G.phase === 'move') { if (Z.reachable(G, mySeat)[i]) act({ t: 'move', to: i }); }
+    else if (G.phase === 'mmove') {
+      var cell = G.cells[i];
+      if (cell.mon && Z.monsterCanMove(G, i)) { selMon = i; render(); }
+      else if (selMon != null) {
+        var r = Z.monsterReach(G, selMon, Z.monStep(G, G.cells[selMon].mon.type, G.mroll));
+        if (r[i]) { var from = selMon; selMon = null; act({ t: 'mmove', from: from, to: i }); }
+      }
+    }
+  }
+
+  function renderPlayers() {
+    var box = $('players'); box.innerHTML = '';
+    G.seats.forEach(function (s) {
+      var row = el('div', 'pl' + (s.id === G.turn ? ' cur' : '') + (s.role !== 'survivor' ? ' dead' : ''));
+      var av = el('div', 'av'); av.style.setProperty('--c', COLORS[s.id]); av.style.backgroundImage = 'url(img/' + s.char + '.jpg)';
+      var st = s.role === 'escaped' ? 'уехал(а)' : s.role === 'monster' ? 'за монстров' : '';
+      var hearts = s.role === 'survivor' ? '<span class="hp">' + '♥'.repeat(Math.max(0, s.hp)) + '</span>' : '';
+      var bk = s.backups.length ? ' <small>друзья: ' + s.backups.map(function (c) { return Z.CHARS[c].name; }).join(', ') + '</small>' : '';
+      row.appendChild(av);
+      var t = el('div', null, '<b>' + esc(s.name) + '</b>' + (s.id === mySeat ? ' (вы)' : '') + (s.type === 'bot' ? ' 🤖' : '') + ' <small>' + Z.CHARS[s.char].name + ' ' + st + '</small><br>' + hearts + bk);
+      row.appendChild(t); box.appendChild(row);
+    });
+    var car = el('div', null, '🚗 Машина: ключ ' + (G.car.key ? '✅' : '❌') + ' · канистра ' + (G.car.canister ? '✅' : '❌'));
+    car.style.cssText = 'font-size:13px;margin-top:4px';
+    box.appendChild(car);
+  }
+  var ITEMIMG = { boards: 'boards', medkit: 'medkit', grenade: 'grenade', key: 'key', canister: 'canister', knife: 'knife', crossbow: 'crossbow', axe: 'axe', pistol: 'pistol', smg: 'smg', shotgun: 'shotgun', launcher: 'launcher' };
+  function renderInv(me) {
+    var box = $('inv'); box.innerHTML = '';
+    if (me.role !== 'survivor') { box.innerHTML = '<div class="perk">Вы играете за монстров. Двигайте открытые карточки монстров и нападайте на живых.</div>'; return; }
+    box.appendChild(el('div', 'perk', '<b>' + Z.CHARS[me.char].name + '</b>: ' + Z.CHARS[me.char].perk));
+    var any = false;
+    if (me.char === 'sasha') { add('knife', '∞'); any = true; }
+    if (me.char === 'nadya') { add('pistol', '∞'); any = true; }
+    function add(k, n) { var d = el('div', 'it'); d.style.backgroundImage = 'url(img/' + ITEMIMG[k] + '.jpg)'; d.title = Z.NAMES[k]; d.appendChild(el('i', null, n)); box.appendChild(d); }
+    Z.ITEM_KEYS.forEach(function (k) { if (me.inv[k] > 0) { add(k, me.inv[k]); any = true; } });
+    if (!any) box.appendChild(el('div', 'perk', 'Рюкзак пуст.'));
+  }
+  window.__zvd = { get S() { return S; }, get G() { return G; }, act: act };
+})();

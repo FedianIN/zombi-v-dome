@@ -33,12 +33,11 @@ button.sm{padding:6px 10px;font-size:13px}
 .board-wrap{flex:none}
 #board{position:relative;width:calc(var(--cs)*12);height:calc(var(--cs)*12);background:#0d140d;border:3px solid #000;box-shadow:0 0 30px #000}
 #grid{position:absolute;inset:0;display:grid;grid-template-columns:repeat(12,1fr);grid-template-rows:repeat(12,1fr)}
+#decor{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #walls,#labels{position:absolute;inset:0;pointer-events:none;width:100%;height:100%}
 .cell{position:relative;border:1px solid #ffffff10;display:flex;align-items:center;justify-content:center;overflow:hidden}
-.reg-\.{background:radial-gradient(#1c2a1c,#142014)}
-.reg-K{background:#3b3029}.reg-B{background:#2f2b3d}.reg-T{background:#273a3f}.reg-C{background:#35332f}.reg-L{background:#3d2f2f}.reg-H{background:#38331f}.reg-S{background:#2b3524}
-.cell.start{background:#4a4210;box-shadow:inset 0 0 0 2px #d4b000}
-.cell.car{background:#4a1210;box-shadow:inset 0 0 0 2px #e03a2e}
+.cell.start{box-shadow:inset 0 0 0 2px #d4b00099}
+.cell.car{box-shadow:inset 0 0 0 2px #e03a2e99}
 .cell .tag2{position:absolute;bottom:1px;font-size:calc(var(--cs)*.17);color:#fffc;text-shadow:0 0 3px #000}
 .cell img.card{position:absolute;inset:6%;width:88%;height:88%;object-fit:cover;border-radius:4px;box-shadow:0 2px 6px #000}
 .cell img.mon{position:absolute;inset:3%;width:94%;height:94%;object-fit:cover;border-radius:5px;border:2px solid #e03a2e;box-shadow:0 0 10px #f00a}
@@ -54,7 +53,7 @@ button.sm{padding:6px 10px;font-size:13px}
 .token .b{position:absolute;right:-4px;bottom:-4px;background:#000;color:#ff7b7b;font-size:calc(var(--cs)*.22);border-radius:8px;padding:0 3px;line-height:1.2}
 .token.cur{animation:cur 1.2s infinite}
 @keyframes cur{50%{box-shadow:0 0 14px 4px var(--c)}}
-#labels span{position:absolute;transform:translate(-50%,-50%);font-size:calc(var(--cs)*.2);color:#ffffff55;letter-spacing:1px;text-transform:uppercase}
+#labels span{position:absolute;transform:translate(-50%,-50%);font-size:calc(var(--cs)*.2);color:#ffffffaa;text-shadow:0 0 4px #000,0 0 2px #000;letter-spacing:1px;text-transform:uppercase}
 
 #side{width:370px;max-width:100%;display:flex;flex-direction:column;gap:8px;max-height:calc(100vh - 16px);overflow:auto}
 #side>div{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px}

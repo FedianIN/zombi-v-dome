@@ -259,6 +259,7 @@
   // ---------------- рендер ----------------
   var built = false;
   function buildBoard() {
+    $('decor').innerHTML = window.ZVD_DECOR();
     var grid = $('grid'); grid.innerHTML = '';
     for (var i = 0; i < 144; i++) {
       var c = el('div', 'cell reg-' + Z.region(i)); c.dataset.i = i;

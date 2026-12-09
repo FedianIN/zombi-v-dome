@@ -2,6 +2,7 @@
 (function () {
   'use strict';
   var Z = window.ZVD;
+  var A = window.ZVD_AUDIO;
   var COLORS = ['#e74c3c', '#3498db', '#f1c40f', '#2ecc71', '#b36bd6'];
   var BOT_NAMES = ['Кирилл-бот', 'Лена-бот', 'Дима-бот', 'Оля-бот', 'Паша-бот'];
   var $ = function (id) { return document.getElementById(id); };
@@ -32,6 +33,9 @@
     '<li>Найденные друзья (карточки персонажей) — запасные жизни: когда вас съедят, вы продолжите ими.</li>' +
     '<li>Игроки, стоящие рядом в конце хода, могут передавать вещи. Аптечка +1 жизнь (Настя +2).</li></ul>' +
     '<p style="color:#8a9285">Игра по мотивам настольной «Зомби в доме». Иллюстрации сгенерированы в ComfyUI.</p>';
+  $('b-mute').onclick = function () { A.init(); A.setMuted(!A.isMuted()); };
+  A.setMuted(A.isMuted());
+  document.addEventListener('click', function (e) { if (e.target.closest && e.target.closest('button') && !e.target.closest('#b-mute')) A.play('click'); }, true);
   $('b-rules').onclick = $('b-rules2').onclick = function () { modal(RULES); };
   $('b-solo').onclick = function () { startLobby(false); };
   $('b-host').onclick = function () { startLobby(true); };
@@ -41,7 +45,7 @@
   if (q) { $('join-code').value = q.toUpperCase(); }
 
   function leave() {
-    clearTimeout(botTimer);
+    clearTimeout(botTimer); A.stopAmbient();
     try { if (peer) peer.destroy(); } catch (e) { }
     peer = null; conns = {}; hostConn = null; mode = 'none'; online = false; S = null; G = null; lobby = null; firstRender = true;
     show('menu');
@@ -202,7 +206,7 @@
       lobbyChanged();
     }
   }
-  function log(m) { if (S) S.log.push(m); }
+  function log(m) { if (S) { S.log.push(m); S.logN = (S.logN || 0) + 1; } }
 
   // ---------------- сеть: клиент ----------------
   function joinRoom(code) {
@@ -363,12 +367,48 @@
     if (G.spin && G.spin.id !== lastSpinId) { if (!firstRender) playSpin(G.spin); else $('spinres').textContent = G.spin.kind === 'num' ? G.spin.val : ICON[G.spin.val]; lastSpinId = G.spin.id; }
     firstRender = false;
 
+
+    playEvents(me);
     renderActions(myAct, me);
     renderPlayers();
     renderInv(me);
     var lg = $('log'); lg.innerHTML = ''; G.log.slice(-30).forEach(function (m) { lg.appendChild(el('div', null, esc(m))); }); lg.scrollTop = 1e6;
     if (G.phase === 'over' && !render.shown) { render.shown = true; setTimeout(showOver, 900); }
     if (G.phase !== 'over') render.shown = false;
+  }
+
+
+  // ---------- звуки по событиям ----------
+  var lastLogN = null, lastPos = null, lastTurn = -1;
+  function playEvents(me) {
+    A.startAmbient();
+    var n = G.logN || 0;
+    if (lastLogN === null || n < lastLogN) { lastLogN = n; }
+    var fresh = n > lastLogN ? G.log.slice(-(n - lastLogN)) : [];
+    lastLogN = n;
+    var delay = 0;
+    var map = [
+      [/Нападение!|нападает на|встречает/, 'growl'], [/кусает/, 'bite'], [/убит!|уничтожен!/, 'hit'],
+      [/гранатой|гранатомёт|взрывает/, 'shot'], [/убегает/, 'run'], [/съеден/, 'death'], [/аптечку/, 'heal'],
+      [/забивает/, 'hammer'], [/пробивает доски|ломает доски|взрывает доски/, 'crash'], [/находит друга/, 'friend'],
+      [/находит:|подбирает/, 'pickup'], [/кладёт ключ|заправляет/, 'pickup'], [/уезжает/, 'engine'], [/Игра окончена: спасшиеся/, 'win'], [/монстры победили/, 'lose']
+    ];
+    var seen = {};
+    fresh.forEach(function (m) {
+      for (var i = 0; i < map.length; i++) if (map[i][0].test(m)) { if (!seen[map[i][1]]) { seen[map[i][1]] = 1; (function (k, d) { setTimeout(function () { A.play(k); }, d); })(map[i][1], delay); delay += 350; } break; }
+    });
+    // вертушка
+    if (G.spin && G.spin.id !== playEvents.spinId) { if (playEvents.spinId != null) A.play('spin'); playEvents.spinId = G.spin.id; }
+    // шаги
+    var pos = G.seats.map(function (s) { return s.role === 'survivor' ? s.pos : -2; });
+    if (lastPos) pos.forEach(function (p, i) { if (p >= 0 && lastPos[i] >= 0 && p !== lastPos[i]) { var a = Z.rc(p), b = Z.rc(lastPos[i]); var st = Math.min(6, Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1])); for (var k = 0; k < st; k++) setTimeout(function () { A.play('step'); }, 1100 + k * 170); } });
+    lastPos = pos;
+    // ваш ход
+    if (G.actor === mySeat && G.phase !== 'over' && lastTurn !== G.seq && (G.phase === 'roll' || G.phase === 'mroll') && G.turn !== lastTurn) { A.play('turn'); }
+    lastTurn = G.turn;
+    // сердцебиение при 1 жизни
+    A.heart(me && me.role === 'survivor' && me.hp === 1 && G.phase !== 'over');
+    if (G.phase === 'over') A.heart(false);
   }
 
   function showOver() {

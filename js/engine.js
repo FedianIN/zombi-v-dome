@@ -148,7 +148,7 @@
     return S;
   }
 
-  function log(S, msg) { S.log.push(msg); if (S.log.length > 60) S.log.shift(); }
+  function log(S, msg) { S.logN = (S.logN || 0) + 1; S.log.push(msg); if (S.log.length > 60) S.log.shift(); }
   function seatName(S, i) { return S.seats[i].name + ' (' + CHARS[S.seats[i].char].name + ')'; }
 
   function hasCold(s) { return s.char === 'sasha' || COLD.some(function (k) { return s.inv[k] > 0; }); }
@@ -621,6 +621,8 @@
     if (ph === 'roll') {
       if (s.hp <= 1 && s.inv.medkit > 0) return { t: 'heal' };
       if (s.hp < maxHpOf(s) && s.inv.medkit > 1) return { t: 'heal' };
+      var brk = botBreakNeeded(S, s);
+      if (brk) return brk;
       return { t: 'roll' };
     }
     if (ph === 'move') return botMove(S, s);
@@ -649,30 +651,42 @@
     return null;
   }
 
-  function botMove(S, s) {
-    var reach = reachable(S, s.id);
-    var cells = Object.keys(reach).map(Number);
-    if (!cells.length) return { t: 'move', to: s.pos };
+  function botGoals(S, s) {
     var goals = [];
     var haveItem = s.inv.key > 0 || s.inv.canister > 0;
-    var ready = carReady(S);
-    if (haveItem || ready) goals = carCells();
+    if (haveItem || carReady(S)) goals = carCells();
     if (!goals.length) {
-      // клетки с вещами (ключ/канистра) от погибших
       S.cells.forEach(function (c, i) { if (c.loot && (c.loot.key > 0 || c.loot.canister > 0 || c.loot.launcher > 0)) goals.push(i); });
       S.cells.forEach(function (c, i) { if (c.card && !c.open) goals.push(i); });
     }
     if (!goals.length) goals = carCells();
-    var dist = bfsDist(S, goals, false, true);
+    return goals;
+  }
+  // расстояния до цели: сначала в обход монстров, потом сквозь них, потом сквозь доски
+  function botDist(S, s) {
+    var goals = botGoals(S, s);
+    var d = bfsDist(S, goals, false, true), viaMon = false;
+    if (d[s.pos] < 0 || d[s.pos] >= 99) { d = bfsDist(S, goals, false, false); viaMon = true; }
+    if (d[s.pos] < 0) return { d: bfsDist(S, goals, true, false), boards: true, viaMon: true };
+    return { d: d, boards: false, viaMon: viaMon };
+  }
+
+  function botMove(S, s) {
+    var reach = reachable(S, s.id);
+    var cells = Object.keys(reach).map(Number);
+    if (!cells.length) return { t: 'move', to: s.pos };
+    var haveItem = s.inv.key > 0 || s.inv.canister > 0;
+    var ready = carReady(S);
+    var bd = botDist(S, s), dist = bd.d;
     var armed = hasCold(s) || hasFire(s) || s.inv.grenade > 0;
     var mons = openMonsters(S);
     var best = null, bestScore = 1e9;
     cells.forEach(function (c) {
-      var d = dist[c] < 0 ? 50 : dist[c];
+      var d = dist[c] < 0 ? 50 : (dist[c] >= 99 ? 30 : dist[c]);
       var score = d * 2;
       var cell = S.cells[c];
       if (cell.card && !cell.open) score -= 3; // охотно открываем карточки
-      if (cell.mon) score += armed || cell.mon.type === 'boss' ? 14 : 10;
+      if (cell.mon) score += bd.viaMon ? (armed ? -1 : 6) : (armed || cell.mon.type === 'boss' ? 14 : 10);
       if (cell.mon && cell.mon.type === 'boss' && s.inv.launcher < 1) score += 30;
       if (isCar(c) && (haveItem || ready)) score -= 6;
       if (cell.loot) score -= 2;
@@ -682,9 +696,25 @@
         if (md <= 2 && c !== m) score += (3 - md) * 3;
       });
       score += rnd(3) * 0.1;
+      // если путь заблокирован — не топчемся на месте, а идём к цели даже через монстров
+      if (dist[s.pos] >= 0 && dist[c] >= 0 && dist[c] < dist[s.pos]) score -= 1;
       if (score < bestScore) { bestScore = score; best = c; }
     });
     return { t: 'move', to: best };
+  }
+
+  // нужно ли выбить доски на пути к цели
+  function botBreakNeeded(S, s) {
+    if (!(hasCold(s) || hasFire(s) || s.inv.grenade > 0)) return null;
+    var bd = botDist(S, s);
+    if (!bd.boards) return null;
+    var dist = bd.d, cur = dist[s.pos], best = null;
+    adjacentBoarded(S, s.pos).forEach(function (k) {
+      var ps = k.split('|').map(Number), other = ps[0] === s.pos ? ps[1] : ps[0];
+      if (dist[other] >= 0 && (cur < 0 || dist[other] < cur)) best = k;
+    });
+    if (!best) return null;
+    return (hasCold(s) || hasFire(s)) ? { t: 'breakBoard', edge: best } : { t: 'breakGrenade', edge: best };
   }
 
   function botMonsterBreak(S) {

@@ -510,11 +510,11 @@
       var w = buildWheel(s.spin.kind, Math.min(300, Math.round($('board').offsetWidth * .5), Math.round(innerHeight * .34))); wh.appendChild(w);
       evDone = false;
       var shown = s.spin.kind === 'num' ? '<span class="big-n">' + s.spin.val + '</span>' : esc(ICON[s.spin.val]);
-      w.spinTo(s.spin.val, 3600);
+      w.spinTo(s.spin.val, 2000);
       A.play('spin');
       evStep.finish = function () { if (evDone) return; evDone = true; clearTimeout(evTimer); clearInterval(evStep.fl); card.classList.remove('shake'); w.snap(); rs.innerHTML = shown; rs.classList.add('show'); setSideWheel(s.spin); $('ev-next').textContent = 'Дальше ▶'; A.play('tick'); };
       rs.classList.remove('show');
-      evTimer = setTimeout(evStep.finish, 3700);
+      evTimer = setTimeout(evStep.finish, 2100);
       // быстрое мелькание значений, как на игровом автомате — видно, что вертушка крутится
       var pool = s.spin.kind === 'num' ? ['1', '2', '3', '4', '5'] : ['sword', 'aim', 'teeth', 'run'], lastv = -1;
       card.classList.add('shake'); rs.classList.add('show');
@@ -762,7 +762,7 @@
     if (!on) { if (window.ZVD3D) window.ZVD3D.setActive(false); return; }
     if (window.ZVD3D) { window.ZVD3D.setActive(true); return; }
     if (mod3d) return;
-    mod3d = import('./board3d.js?v=20261212g').then(function (m) { m.init($('board')); if (G) window.ZVD3D.update(G, {}); window.ZVD3D.setActive(true); if (G) render(); }).catch(function (e) { dbg('3d.error', String(e && e.message || e)); mod3d = null; toast('3D недоступно в этом браузере — включён 2D'); set3D(false); });
+    mod3d = import('./board3d.js?v=20261212h').then(function (m) { m.init($('board')); if (G) window.ZVD3D.update(G, {}); window.ZVD3D.setActive(true); if (G) render(); }).catch(function (e) { dbg('3d.error', String(e && e.message || e)); mod3d = null; toast('3D недоступно в этом браузере — включён 2D'); set3D(false); });
   }
   $('b-3d').onclick = function () { set3D(!is3D); };
   $('b-view').onclick = function () { if (window.ZVD3D) window.ZVD3D.resetView(); };

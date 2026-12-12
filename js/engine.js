@@ -98,7 +98,8 @@
 
   // ---------- создание игры ----------
   // seats: [{name,type:'human'|'bot',char}]
-  function newGame(seatCfg) {
+  function newGame(seatCfg, opts) {
+    var hpB = (opts && opts.hpBonus) || 0;
     var n = seatCfg.length;
     var S = {
       v: 1, seq: 0, edges: JSON.parse(JSON.stringify(MAP_EDGES)),
@@ -115,7 +116,7 @@
       var st = START[k % START.length];
       var inv = {}; ITEM_KEYS.forEach(function (x) { inv[x] = 0; });
       S.seats.push({
-        id: k, name: cfg.name, type: cfg.type, char: ch, hp: CHARS[ch].hp, alive: true, role: 'survivor',
+        id: k, name: cfg.name, type: cfg.type, char: ch, hp: Math.max(1, CHARS[ch].hp + hpB), alive: true, role: 'survivor',
         pos: idx(st[0], st[1]), inv: inv, backups: [], token: cfg.token || null, connected: !!cfg.connected
       });
     });

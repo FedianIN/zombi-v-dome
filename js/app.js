@@ -142,24 +142,32 @@
     };
   }
   function lobbyPublic() {
-    return { seats: lobby.seats.map(function (s) { return { type: s.type, name: s.name, char: s.char, taken: !!s.connId }; }) };
+    return { hpBonus: lobby.hpBonus || 0, seats: lobby.seats.map(function (s) { return { type: s.type, name: s.name, char: s.char, taken: !!s.connId }; }) };
   }
   function bcast(m) { Object.keys(conns).forEach(function (k) { try { conns[k].send(m); } catch (e) { } }); }
   function lobbyChanged() { renderLobby(); bcast({ t: 'lobby', lobby: lobbyPublic() }); }
 
+  var PORTRAIT = { sasha: 'sasha', nastya: 'nastya', nadya: 'nadya', max: 'max', boris: 'boris' };
   function renderLobby() {
     var box = $('seats'); box.innerHTML = '';
-    var L = mode === 'host' ? lobby : lobby;
-    var host = mode === 'host';
+    var L = lobby, host = mode === 'host';
+    // стартовые жизни
+    var ob = $('lobby-opts'); ob.innerHTML = '';
+    var hb = L.hpBonus || 0;
+    var ol = el('div', 'opt-l', '❤ Жизней в начале игры:'); ob.appendChild(ol);
+    [[0, 'Как в правилах'], [1, '+1 (легче)'], [2, '+2 (легко)'], [-1, '−1 (жёстко)']].forEach(function (o) {
+      var b = el('button', 'opt' + (hb === o[0] ? ' on' : ''), o[1]); b.disabled = !host && hb !== o[0];
+      b.onclick = function () { if (!host) return; lobby.hpBonus = o[0]; lobbyChanged(); };
+      ob.appendChild(b);
+    });
     L.seats.forEach(function (s, i) {
-      var row = el('div', 'seat'); row.style.setProperty('--c', COLORS[i]);
-      var img = el('img'); img.src = 'img/' + s.char + '.jpg'; row.appendChild(img);
-      var nm = el('div', 'nm');
+      var card = el('div', 'seat' + (s.type === 'empty' ? ' empty' : '')); card.style.setProperty('--c', COLORS[i]);
       var mine = host ? i === 0 : i === mySeat;
-      var typeSel = null;
+      var head = el('div', 'seat-head');
+      head.appendChild(el('span', 'seat-n', 'Место ' + (i + 1)));
       if (host && i > 0) {
-        typeSel = el('select');
-        [['human', 'Человек (онлайн)'], ['bot', 'Компьютер'], ['empty', 'Пусто']].forEach(function (o) {
+        var typeSel = el('select');
+        [['human', '👤 Человек (онлайн)'], ['bot', '🤖 Компьютер'], ['empty', '— Пусто']].forEach(function (o) {
           var op = el('option', null, o[1]); op.value = o[0]; if (s.type === o[0]) op.selected = true; typeSel.appendChild(op);
         });
         if (!online) typeSel.querySelector('option[value=human]').remove();
@@ -167,34 +175,42 @@
           if (s.connId && s.connId !== 'host' && typeSel.value !== 'human') { try { conns[s.connId].close(); } catch (e) { } s.connId = null; }
           s.type = typeSel.value; if (s.type === 'bot') s.name = BOT_NAMES[i - 1]; lobbyChanged();
         };
-        nm.appendChild(typeSel);
-      }
-      var title = el('div');
-      if (s.type === 'human') {
-        if (mine) {
-          var inp = el('input'); inp.value = s.name; inp.maxLength = 14;
-          inp.oninput = function () { if (host) { s.name = inp.value || 'Игрок'; sessionStorage.setItem('zvd-name', s.name); bcast({ t: 'lobby', lobby: lobbyPublic() }); } else hostConn.send({ t: 'name', name: inp.value || 'Игрок' }); };
-          title.appendChild(inp);
-        } else title.innerHTML = '<b>' + esc(s.name) + '</b>' + ((host ? s.connId : s.taken) ? '' : ' <span class="muted">— ждём игрока…</span>');
-      } else if (s.type === 'bot') title.innerHTML = '<b>' + esc(s.name) + '</b> <span class="muted">компьютер</span>';
-      else title.innerHTML = '<span class="muted">пусто</span>';
-      nm.appendChild(title);
-      if (s.type !== 'empty') {
-        var csel = el('select');
-        Z.CHAR_IDS.forEach(function (c) {
-          var op = el('option', null, Z.CHARS[c].name + ' — ' + Z.CHARS[c].perk); op.value = c;
-          var tk = L.seats.some(function (o, j) { return j !== i && o.type !== 'empty' && o.char === c; });
-          if (tk) op.disabled = true; if (s.char === c) op.selected = true; csel.appendChild(op);
-        });
-        var canEdit = host ? (s.type === 'bot' || mine) : mine;
-        csel.disabled = !canEdit;
-        csel.onchange = function () { if (host) { s.char = csel.value; lobbyChanged(); } else hostConn.send({ t: 'char', char: csel.value }); };
-        nm.appendChild(csel);
-      }
-      row.appendChild(nm); box.appendChild(row);
+        head.appendChild(typeSel);
+      } else head.appendChild(el('span', 'seat-t', i === 0 && host ? '👑 Хозяин' : s.type === 'bot' ? '🤖 Компьютер' : '👤 Игрок'));
+      card.appendChild(head);
+      if (s.type === 'empty') { card.appendChild(el('div', 'seat-empty', 'Место свободно')); box.appendChild(card); return; }
+      // имя
+      var nm = el('div', 'seat-name');
+      if (s.type === 'human' && mine) {
+        var inp = el('input'); inp.value = s.name; inp.maxLength = 14; inp.placeholder = 'Ваше имя';
+        inp.oninput = function () { if (host) { s.name = inp.value || 'Игрок'; sessionStorage.setItem('zvd-name', s.name); bcast({ t: 'lobby', lobby: lobbyPublic() }); } else hostConn.send({ t: 'name', name: inp.value || 'Игрок' }); };
+        nm.appendChild(inp);
+      } else nm.innerHTML = '<b>' + esc(s.name) + '</b>' + (s.type === 'human' && !(host ? s.connId : s.taken) ? ' <span class="muted">— ждём игрока…</span>' : '');
+      card.appendChild(nm);
+      // большой портрет выбранного героя
+      var ch = Z.CHARS[s.char];
+      var big = el('div', 'seat-big');
+      var pic = el('div', 'pic'); pic.style.backgroundImage = 'url(img/' + s.char + '.jpg)'; big.appendChild(pic);
+      var inf = el('div', 'inf');
+      inf.innerHTML = '<div class="cn">' + ch.name + '</div><div class="ch">' + '♥'.repeat(Math.max(1, ch.hp + hb)) + '</div><div class="cp">' + ch.perk + '</div>';
+      big.appendChild(inf); card.appendChild(big);
+      // выбор героя
+      var canEdit = host ? (s.type === 'bot' || mine) : mine;
+      var strip = el('div', 'picker' + (canEdit ? '' : ' lock'));
+      Z.CHAR_IDS.forEach(function (c) {
+        var owner = null; L.seats.forEach(function (o, j) { if (j !== i && o.type !== 'empty' && o.char === c) owner = o; });
+        var th = el('button', 'thumb' + (s.char === c ? ' sel' : '') + (owner ? ' taken' : ''));
+        th.style.backgroundImage = 'url(img/' + c + '.jpg)'; th.title = Z.CHARS[c].name + ' — ' + Z.CHARS[c].perk;
+        th.appendChild(el('span', null, Z.CHARS[c].name));
+        th.disabled = !canEdit || !!owner;
+        th.onclick = function () { if (host) { s.char = c; lobbyChanged(); } else hostConn.send({ t: 'char', char: c }); };
+        strip.appendChild(th);
+      });
+      card.appendChild(strip);
+      box.appendChild(card);
     });
     $('b-start').disabled = !host;
-    $('b-start').textContent = host ? 'Начать игру' : 'Ждём, когда хозяин начнёт…';
+    $('b-start').textContent = host ? '▶ Начать игру' : 'Ждём, когда хозяин начнёт…';
   }
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 
@@ -210,7 +226,7 @@
     lobby.seats.forEach(function (s) { if ((s.type === 'human' && s.connId) || s.type === 'bot') { if (s.connId) map[s.connId] = k; k++; } });
     seatByConn = map;
     mySeat = map.host;
-    S = Z.newGame(cfg);
+    S = Z.newGame(cfg, { hpBonus: lobby.hpBonus || 0 });
     S.seats.forEach(function (st, i) { if (st.type === 'human') { var cid = Object.keys(map).filter(function (c) { return map[c] === i; })[0]; st.connId = cid; } });
     firstRender = true;
     Object.keys(conns).forEach(function (cid) { if (map[cid] !== undefined) conns[cid].send({ t: 'start', seat: map[cid] }); });
@@ -323,7 +339,7 @@
     clearTimeout(botTimer);
     if (!S || S.phase === 'over') return;
     var seat = S.seats[S.actor];
-    if (seat.type !== 'bot') return;
+    if (seat.type !== 'bot' || evOpen) return;
     botTimer = setTimeout(function () {
       if (!S || S.phase === 'over') return;
       var a = Z.botAct(S);
@@ -332,7 +348,7 @@
       var r = Z.applyAction(S, S.actor, a);
       if (!r.ok) { dbg('bot.rejected', { err: r.err, a: a }); console.warn('bot error', r.err, a); a = { t: 'endTurn' }; Z.applyAction(S, S.actor, a); }
       afterChange();
-    }, S.spin && S.spin.id !== lastSpinId ? 1800 : 1100);
+    }, 700);
   }
 
   // ---------------- рендер ----------------
@@ -381,13 +397,125 @@
     built = true;
   }
 
-  var ICON = { sword: '⚔ Холодное оружие', aim: '🎯 Прицел', teeth: '🦷 Укус!', run: '🏃 Побег' };
-  function playSpin(sp) {
-    var w = $('wheel'), res = $('spinres');
-    res.textContent = '…';
-    var rot = (w._rot || 0) + 1080 + Math.floor(Math.random() * 360); w._rot = rot; w.style.transform = 'rotate(' + rot + 'deg)';
-    setTimeout(function () { res.textContent = sp.kind === 'num' ? String(sp.val) : ICON[sp.val]; }, 1000);
+  var ICON = { sword: '⚔ Шпаги', aim: '🎯 Прицел', teeth: '🦷 Зубы — укус!', run: '🏃 Бегущий — побег' };
+  var CSECT = ['sword', 'sword', 'sword', 'aim', 'aim', 'aim', 'teeth', 'teeth', 'teeth', 'teeth', 'run', 'run'];
+  var CEMO = { sword: '⚔', aim: '🎯', teeth: '🦷', run: '🏃' };
+  var CCOL = { sword: '#4d5f7a', aim: '#b9772a', teeth: '#a8261e', run: '#2d7a3a' };
+  var NCOL = ['#a8261e', '#2d6a2d', '#6a4a8a', '#b9772a', '#2d5f7a'];
+  // колесо вертушки: SVG, поворачивается так, чтобы под стрелкой оказался сектор с результатом
+  function buildWheel(kind, size) {
+    var secs = kind === 'num' ? ['1', '2', '3', '4', '5'] : CSECT, n = secs.length, A = 360 / n;
+    function pt(deg, r) { var q = deg * Math.PI / 180; return (r * Math.sin(q)).toFixed(2) + ' ' + (-r * Math.cos(q)).toFixed(2); }
+    var svg = '<svg viewBox="-104 -104 208 208">';
+    secs.forEach(function (s, i) {
+      var a0 = i * A, a1 = (i + 1) * A, c = kind === 'num' ? NCOL[i] : CCOL[s];
+      svg += '<path d="M0 0 L' + pt(a0, 100) + ' A100 100 0 0 1 ' + pt(a1, 100) + ' Z" fill="' + c + '" stroke="#111" stroke-width="2"/>';
+      svg += '<text transform="rotate(' + (a0 + A / 2) + ') translate(0,-' + (kind === 'num' ? 62 : 66) + ')" text-anchor="middle" dominant-baseline="central" font-size="' + (kind === 'num' ? 40 : 26) + '" fill="#fff" font-family="Creepster,serif">' + (kind === 'num' ? s : CEMO[s]) + '</text>';
+    });
+    svg += '<circle r="12" fill="#111" stroke="#888" stroke-width="2"/><circle r="100" fill="none" stroke="#000" stroke-width="4"/></svg>';
+    var box = el('div', 'wheel2'); box.style.width = box.style.height = size + 'px';
+    var sp = el('div', 'wspin', svg); box.appendChild(sp); box.appendChild(el('div', 'wptr'));
+    box._rot = 0;
+    box.spinTo = function (val, ms) {
+      var key = kind === 'num' ? String(val) : val, idx = [];
+      secs.forEach(function (s, i) { if (s === key) idx.push(i); });
+      var i = idx[Math.floor(Math.random() * idx.length)] || 0;
+      var center = (i + .5) * A + (Math.random() - .5) * A * .55;
+      var base = -center, cur = box._rot;
+      var tgt = ms ? base + 360 * Math.ceil((cur - base) / 360 + 3) : base;
+      sp.style.transition = ms ? 'transform ' + ms + 'ms cubic-bezier(.12,.6,.12,1)' : 'none';
+      sp.style.transform = 'rotate(' + tgt + 'deg)'; box._rot = tgt;
+    };
+    return box;
   }
+  var sideWheel = {};
+  function setSideWheel(sp) {
+    var host = $('wheelside');
+    if (!sideWheel[sp.kind]) sideWheel[sp.kind] = buildWheel(sp.kind, 150);
+    host.innerHTML = ''; var w = sideWheel[sp.kind]; host.appendChild(w); w.spinTo(sp.val, 0);
+    $('spinres').innerHTML = sp.kind === 'num' ? '<span class="big-n">' + sp.val + '</span>' : esc(ICON[sp.val]);
+  }
+
+  // ---------- крупные события с кнопкой «Дальше» ----------
+  var evq = [], evOpen = false, evSeen = null, evStep = null, evTimer = null, evDone = true, lastSpinShown = 0;
+  var EVSOUND = [
+    [/Нападение!|нападает на|встречает/, 'growl'], [/кусает/, 'bite'], [/убит!|уничтожен!/, 'hit'],
+    [/гранатой|гранатомёт|взрывает/, 'shot'], [/убегает/, 'run'], [/съеден/, 'death'], [/аптечку/, 'heal'],
+    [/забивает/, 'hammer'], [/пробивает доски|ломает доски|взрывает доски/, 'crash'], [/находит друга/, 'friend'],
+    [/находит:|подбирает/, 'pickup'], [/кладёт ключ|заправляет/, 'pickup'], [/уезжает/, 'engine'], [/Игра окончена: спасшиеся/, 'win'], [/монстры победили/, 'lose']
+  ];
+  function evImg(m) {
+    var f = function (k) { return 'img/' + k + '.jpg'; };
+    if (/гранатомёт/.test(m)) return f('launcher');
+    if (/гранат/.test(m) && !/Граната/.test(m)) return f('grenade');
+    var keys = Object.keys(Z.NAMES).sort(function (x, y) { return Z.NAMES[y].length - Z.NAMES[x].length; });
+    for (var i = 0; i < keys.length; i++) if (m.indexOf(Z.NAMES[keys[i]]) >= 0) return f(keys[i]);
+    if (/аптечк/.test(m)) return f('medkit');
+    if (/доск|забивает/.test(m)) return f('boards');
+    if (/ключ/.test(m)) return f('key');
+    if (/заправляет/.test(m)) return f('canister');
+    if (/уезжает|красной машине/.test(m)) return 'img/map/carred.webp';
+    var ids = Z.CHAR_IDS;
+    for (var j = 0; j < ids.length; j++) if (/друг/.test(m) && m.indexOf(Z.CHARS[ids[j]].name) >= 0) return f(ids[j]);
+    for (var q = 0; q < G.seats.length; q++) if (m.indexOf(G.seats[q].name) === 0) return f(G.seats[q].char);
+    return null;
+  }
+  function enqueueEvents() {
+    var n = G.logN || 0;
+    if (firstRender || evSeen === null || n < evSeen) { evSeen = n; evq = []; if (G.spin) { lastSpinShown = G.spin.id; setSideWheel(G.spin); } return; }
+    if (n === evSeen) return;
+    var fresh = G.log.slice(-Math.min(n - evSeen, G.log.length)); evSeen = n;
+    var steps = [], sp = (G.spin && G.spin.id !== lastSpinShown) ? G.spin : null;
+    if (sp) lastSpinShown = sp.id;
+    var cap = '';
+    if (sp && sp.kind === 'num') fresh = fresh.filter(function (m) { if (/крутит:/.test(m) && !cap) { cap = m; return false; } return true; });
+    if (sp) steps.push({ spin: { kind: sp.kind, val: sp.val }, text: cap || (sp.kind === 'combat' ? 'Бой! Крутим вертушку…' : 'Вертушка'), sound: 'spin' });
+    fresh.forEach(function (m) {
+      var snd = null; for (var i = 0; i < EVSOUND.length; i++) if (EVSOUND[i][0].test(m)) { snd = EVSOUND[i][1]; break; }
+      steps.push({ text: m, img: evImg(m), sound: snd, bad: /кусает|съеден|погиб|победили/.test(m), good: /убит!|уничтожен|находит|уезжает|побеждает|ключ|заправляет/.test(m) });
+    });
+    evq = evq.concat(steps);
+    if (steps.length && !evOpen) nextEv();
+  }
+  function evBusy() { return evOpen; }
+  function nextEv() {
+    var box = $('ev');
+    if (!evq.length) { closeEv(); return; }
+    evOpen = true; evDone = true; clearTimeout(evTimer);
+    var s = evStep = evq.shift();
+    box.classList.remove('hidden'); $('actions').classList.add('locked');
+    var wh = $('ev-wheel'), im = $('ev-img'), tx = $('ev-text'), rs = $('ev-res'), card = $('ev-card');
+    card.className = 'ev-card' + (s.bad ? ' bad' : '') + (s.good ? ' good' : '');
+    void card.offsetWidth; card.classList.add('pop');
+    $('ev-count').textContent = evq.length ? 'ещё ' + evq.length : '';
+    tx.textContent = s.text; rs.textContent = '';
+    if (s.spin) {
+      im.classList.add('hidden'); wh.classList.remove('hidden'); wh.innerHTML = '';
+      var w = buildWheel(s.spin.kind, Math.min(300, Math.round($('board').offsetWidth * .5))); wh.appendChild(w);
+      evDone = false;
+      var shown = s.spin.kind === 'num' ? '<span class="big-n">' + s.spin.val + '</span>' : esc(ICON[s.spin.val]);
+      w.spinTo(s.spin.val, 3200);
+      A.play('spin');
+      evStep.finish = function () { if (evDone) return; evDone = true; clearTimeout(evTimer); w.spinTo(s.spin.val, 0); rs.innerHTML = shown; rs.classList.add('show'); setSideWheel(s.spin); $('ev-next').textContent = 'Дальше ▶'; A.play('tick'); };
+      rs.classList.remove('show');
+      evTimer = setTimeout(evStep.finish, 3300);
+      $('ev-next').textContent = 'Пропустить вращение';
+    } else {
+      wh.classList.add('hidden');
+      if (s.img) { im.src = s.img; im.classList.remove('hidden'); } else im.classList.add('hidden');
+      if (s.sound) A.play(s.sound);
+      $('ev-next').textContent = evq.length ? 'Дальше ▶' : 'Понятно ▶';
+    }
+  }
+  function closeEv() {
+    evOpen = false; evq = []; clearTimeout(evTimer);
+    $('ev').classList.add('hidden'); $('actions').classList.remove('locked');
+    if (G && G.phase === 'over' && !render.shown) { render.shown = true; setTimeout(showOver, 300); }
+    if (mode !== 'client') scheduleBot();
+  }
+  $('ev-next').onclick = function () { if (!evDone && evStep && evStep.finish) { evStep.finish(); return; } nextEv(); };
+  $('ev-skip').onclick = function () { if (evStep && evStep.finish) evStep.finish(); evq = []; closeEv(); };
+  document.addEventListener('keydown', function (e) { if (evOpen && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); $('ev-next').click(); } });
 
   function nameOf(s) { return s.name + ' — ' + Z.CHARS[s.char].name; }
   function cellMonImg(m) { return 'img/' + m.type + '.jpg'; }
@@ -438,17 +566,15 @@
     if (G.phase === 'over') tb.innerHTML = G.winner === 'players' ? '<b>Победа!</b> Выжившие уехали.' : '<b>Монстры победили.</b>';
     else tb.innerHTML = 'Ходит: <b style="color:' + COLORS[G.turn] + '">' + esc(G.seats[G.turn].name) + '</b>' + (G.seats[G.turn].role === 'monster' ? ' (за монстров)' : '') + (G.actor !== G.turn ? '<br>Действует: <b style="color:' + COLORS[G.actor] + '">' + esc(actor.name) + '</b>' : '');
 
-    // крутилка
-    if (G.spin && G.spin.id !== lastSpinId) { if (!firstRender) playSpin(G.spin); else $('spinres').textContent = G.spin.kind === 'num' ? G.spin.val : ICON[G.spin.val]; lastSpinId = G.spin.id; }
+    enqueueEvents();
     firstRender = false;
-
 
     playEvents(me);
     renderActions(myAct, me);
     renderPlayers();
     renderInv(me);
     var lg = $('log'); lg.innerHTML = ''; G.log.slice(-30).forEach(function (m) { lg.appendChild(el('div', null, esc(m))); }); lg.scrollTop = 1e6;
-    if (G.phase === 'over' && !render.shown) { render.shown = true; setTimeout(showOver, 900); }
+    if (G.phase === 'over' && !render.shown && !evOpen) { render.shown = true; setTimeout(showOver, 900); }
     if (G.phase !== 'over') render.shown = false;
   }
 
@@ -457,23 +583,6 @@
   var lastLogN = null, lastPos = null, lastTurn = -1;
   function playEvents(me) {
     A.startAmbient();
-    var n = G.logN || 0;
-    if (lastLogN === null || n < lastLogN) { lastLogN = n; }
-    var fresh = n > lastLogN ? G.log.slice(-(n - lastLogN)) : [];
-    lastLogN = n;
-    var delay = 0;
-    var map = [
-      [/Нападение!|нападает на|встречает/, 'growl'], [/кусает/, 'bite'], [/убит!|уничтожен!/, 'hit'],
-      [/гранатой|гранатомёт|взрывает/, 'shot'], [/убегает/, 'run'], [/съеден/, 'death'], [/аптечку/, 'heal'],
-      [/забивает/, 'hammer'], [/пробивает доски|ломает доски|взрывает доски/, 'crash'], [/находит друга/, 'friend'],
-      [/находит:|подбирает/, 'pickup'], [/кладёт ключ|заправляет/, 'pickup'], [/уезжает/, 'engine'], [/Игра окончена: спасшиеся/, 'win'], [/монстры победили/, 'lose']
-    ];
-    var seen = {};
-    fresh.forEach(function (m) {
-      for (var i = 0; i < map.length; i++) if (map[i][0].test(m)) { if (!seen[map[i][1]]) { seen[map[i][1]] = 1; (function (k, d) { setTimeout(function () { A.play(k); }, d); })(map[i][1], delay); delay += 350; } break; }
-    });
-    // вертушка
-    if (G.spin && G.spin.id !== playEvents.spinId) { if (playEvents.spinId != null) A.play('spin'); playEvents.spinId = G.spin.id; }
     // шаги
     var pos = G.seats.map(function (s) { return s.role === 'survivor' ? s.pos : -2; });
     if (lastPos) pos.forEach(function (p, i) { if (p >= 0 && lastPos[i] >= 0 && p !== lastPos[i]) { var a = Z.rc(p), b = Z.rc(lastPos[i]); var st = Math.min(6, Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1])); for (var k = 0; k < st; k++) setTimeout(function () { A.play('step'); }, 1100 + k * 170); } });
@@ -552,7 +661,7 @@
   }
 
   function cellClick(i) {
-    if (!G || G.actor !== mySeat) return;
+    if (!G || G.actor !== mySeat || evOpen) return;
     if (G.phase === 'move') { if (Z.reachable(G, mySeat)[i]) act({ t: 'move', to: i }); }
     else if (G.phase === 'mmove') {
       var cell = G.cells[i];

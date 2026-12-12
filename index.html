@@ -39,6 +39,7 @@
       <button class="ghost sm" id="copy-link">Скопировать ссылку</button>
       <div class="muted">Отправьте ссылку друзьям. Поставьте у места «Человек», чтобы он мог войти.</div>
     </div>
+    <div id="lobby-opts"></div>
     <div id="seats"></div>
     <div class="row-btns">
       <button class="big" id="b-start">Начать игру</button>
@@ -57,11 +58,12 @@
         <svg id="walls" viewBox="0 0 12 12" preserveAspectRatio="none"></svg>
         <div id="labels"></div>
       </div>
+      <div id="ev" class="hidden"><div id="ev-card" class="ev-card"><div id="ev-count"></div><div id="ev-wheel" class="hidden"></div><img id="ev-img" class="hidden" alt=""><div id="ev-text"></div><div id="ev-res"></div><button class="big" id="ev-next">Дальше ▶</button><button class="ghost sm" id="ev-skip">Пропустить всё</button></div></div>
     </div>
     <aside id="side">
       <div id="turnbar"></div>
       <div id="spinbox">
-        <div id="wheel"><div id="arrow"></div></div>
+        <div id="wheelside"></div>
         <div id="spinres">—</div>
       </div>
       <div id="hint"></div>

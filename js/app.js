@@ -3,6 +3,56 @@
   'use strict';
   var Z = window.ZVD;
   var A = window.ZVD_AUDIO;
+  var VERSION = 'dbg-1';
+  // ---------- журнал для отладки ----------
+  var DBG = [], DBG_T0 = Date.now();
+  function dbg(kind, data) {
+    var d = data;
+    try { if (d !== undefined && typeof d !== 'string') d = JSON.parse(JSON.stringify(d)); } catch (e) { d = String(d); }
+    DBG.push({ t: Date.now() - DBG_T0, k: kind, d: d });
+    if (DBG.length > 3000) DBG.shift();
+  }
+  window.addEventListener('error', function (e) { dbg('js.error', { msg: e.message, src: (e.filename || '').split('/').pop(), line: e.lineno, col: e.colno }); });
+  window.addEventListener('unhandledrejection', function (e) { dbg('js.rejection', String(e.reason && e.reason.message || e.reason)); });
+  document.addEventListener('visibilitychange', function () { dbg('visibility', document.visibilityState); });
+  window.addEventListener('online', function () { dbg('net.online'); });
+  window.addEventListener('offline', function () { dbg('net.offline'); });
+  var _ce = console.error; console.error = function () { try { dbg('console.error', Array.prototype.slice.call(arguments).map(String).join(' ').slice(0, 400)); } catch (e) { } _ce.apply(console, arguments); };
+  var _cw = console.warn; console.warn = function () { try { dbg('console.warn', Array.prototype.slice.call(arguments).map(String).join(' ').slice(0, 400)); } catch (e) { } _cw.apply(console, arguments); };
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function buildReport() {
+    var now = new Date(), L = [];
+    L.push('=== Зомби в доме: лог сессии ===');
+    L.push('Версия логгера: ' + VERSION);
+    L.push('Время: ' + now.toISOString());
+    L.push('Страница: ' + location.href.replace(/[?&]room=[A-Z0-9]+/i, function (m) { return m; }));
+    L.push('Режим: ' + mode + ', онлайн: ' + online + ', моё место: ' + mySeat);
+    L.push('Браузер: ' + navigator.userAgent);
+    L.push('Язык: ' + navigator.language + ', onLine: ' + navigator.onLine + ', экран: ' + screen.width + 'x' + screen.height + ', окно: ' + innerWidth + 'x' + innerHeight);
+    L.push('PeerJS: ' + (typeof Peer !== 'undefined' ? 'загружен' : 'НЕ ЗАГРУЖЕН') + (peer ? ', peer.id=' + peer.id + ', open=' + peer.open + ', destroyed=' + peer.destroyed + ', disconnected=' + peer.disconnected : ''));
+    if (hostConn) L.push('Соединение клиента: open=' + hostConn.open + (hostConn.peerConnection ? ', ice=' + hostConn.peerConnection.iceConnectionState + ', conn=' + hostConn.peerConnection.connectionState : ''));
+    if (mode === 'host') L.push('Подключено клиентов: ' + Object.keys(conns).length + ' [' + Object.keys(conns).map(function (k) { return k.slice(0, 12) + ':' + (conns[k].open ? 'open' : 'closed'); }).join(', ') + ']');
+    L.push('');
+    L.push('--- События (мс от открытия страницы) ---');
+    DBG.forEach(function (e) { L.push('+' + e.t + '\t' + e.k + (e.d === undefined ? '' : '\t' + (typeof e.d === 'string' ? e.d : JSON.stringify(e.d)))); });
+    L.push('');
+    if (lobby) { L.push('--- Лобби ---'); try { L.push(JSON.stringify(lobby.seats.map(function (x) { return { type: x.type, name: x.name, char: x.char, taken: x.connId ? true : !!x.taken }; }))); } catch (e) { } L.push(''); }
+    if (G) {
+      L.push('--- Игровой лог (последние строки) ---'); G.log.forEach(function (m) { L.push(m); }); L.push('');
+      L.push('--- Состояние (вид клиента) ---'); L.push(JSON.stringify(G)); L.push('');
+    }
+    if (S) { L.push('--- Полное состояние хоста (с закрытыми карточками) ---'); L.push(JSON.stringify(S)); }
+    return L.join('\n');
+  }
+  function downloadLog() {
+    var now = new Date();
+    var name = 'zvd-log-' + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) + '-' + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds()) + '.txt';
+    var blob = new Blob([buildReport()], { type: 'text/plain;charset=utf-8' });
+    var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+    dbg('log.downloaded', name);
+  }
+  dbg('page.load', { ua: navigator.userAgent.slice(0, 80), url: location.pathname + location.search });
   var COLORS = ['#e74c3c', '#3498db', '#f1c40f', '#2ecc71', '#b36bd6'];
   var BOT_NAMES = ['Кирилл-бот', 'Лена-бот', 'Дима-бот', 'Оля-бот', 'Паша-бот'];
   var $ = function (id) { return document.getElementById(id); };
@@ -26,7 +76,7 @@
   sessionStorage.setItem('zvd-token', myToken);
 
   function show(id) { document.querySelectorAll('.screen').forEach(function (s) { s.classList.remove('active'); }); $(id).classList.add('active'); window.scrollTo(0, 0); }
-  function toast(m) { var t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(function () { t.classList.remove('on'); }, 2400); }
+  function toast(m) { dbg('toast', m); var t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(function () { t.classList.remove('on'); }, 2400); }
   function modal(html, cb) { $('modal-body').innerHTML = html; $('modal').classList.remove('hidden'); $('modal-ok').onclick = function () { $('modal').classList.add('hidden'); cb && cb(); }; }
 
   // ---------------- меню ----------------
@@ -39,6 +89,7 @@
     '<li>Найденные друзья (карточки персонажей) — запасные жизни: когда вас съедят, вы продолжите ими.</li>' +
     '<li>Игроки, стоящие рядом в конце хода, могут передавать вещи. Аптечка +1 жизнь (Настя +2).</li></ul>' +
     '<p style="color:#8a9285">Игра по мотивам настольной «Зомби в доме». Иллюстрации сгенерированы в ComfyUI.</p>';
+  $('b-log').onclick = downloadLog;
   $('b-mute').onclick = function () { A.init(); A.setMuted(!A.isMuted()); };
   A.setMuted(A.isMuted());
   document.addEventListener('click', function (e) { if (e.target.closest && e.target.closest('button') && !e.target.closest('#b-mute')) A.play('click'); }, true);
@@ -51,6 +102,7 @@
   if (q) { $('join-code').value = q.toUpperCase(); setTimeout(function () { joinRoom(q.toUpperCase()); }, 400); }
 
   function leave() {
+    dbg('leave', { mode: mode });
     clearTimeout(botTimer); A.stopAmbient();
     try { if (peer) peer.destroy(); } catch (e) { }
     peer = null; conns = {}; hostConn = null; mode = 'none'; online = false; S = null; G = null; lobby = null; firstRender = true;
@@ -78,12 +130,17 @@
     $('room-code').textContent = code;
     if (typeof Peer === 'undefined') { $('lobby-msg').textContent = 'Не загрузилась библиотека PeerJS: онлайн недоступен (нужен интернет).'; return; }
     peer = new Peer('zvd-' + code, PEER_OPTS);
-    peer.on('open', function () { $('lobby-msg').textContent = 'Комната открыта. Ждём игроков…'; });
+    dbg('host.peer.create', 'zvd-' + code);
+    peer.on('open', function (id) { dbg('host.peer.open', id); $('lobby-msg').textContent = 'Комната открыта. Ждём игроков…'; });
+    peer.on('disconnected', function () { dbg('host.peer.disconnected'); });
+    peer.on('close', function () { dbg('host.peer.close'); });
     peer.on('error', function (e) {
+      dbg('host.peer.error', { type: e.type, msg: String(e.message || e) });
       if (e.type === 'unavailable-id' && (tries || 0) < 5) { try { peer.destroy(); } catch (x) { } openPeerHost((tries || 0) + 1); }
       else $('lobby-msg').textContent = 'Ошибка сети: ' + e.type + (e.type === 'network' || e.type === 'server-error' || e.type === 'socket-error' ? ' — нет связи с сервером PeerJS (интернет/VPN/блокировка).' : '');
     });
     peer.on('connection', function (conn) {
+      dbg('host.conn.in', conn.peer);
       conn.on('data', function (m) { hostGot(conn, m); });
       conn.on('close', function () { hostLost(conn); });
     });
@@ -172,6 +229,7 @@
   // ---------------- сеть: хост ----------------
   function hostGot(conn, m) {
     var cid = conn.peer;
+    dbg('host.rx', { from: cid.slice(0, 10), t: m.t, a: m.a && m.a.t });
     if (m.t === 'hello') {
       if (S) { // реконнект по токену
         var st = S.seats.filter(function (x) { return x.token === m.token && x.type !== 'bot-fixed'; })[0];
@@ -200,12 +258,12 @@
       var sid = seatByConn[cid];
       if (sid === undefined) return;
       var r = Z.applyAction(S, sid, m.a);
-      if (!r.ok) { try { conn.send({ t: 'err', msg: r.err }); } catch (e) { } return; }
+      if (!r.ok) { dbg('host.action.rejected', { seat: sid, err: r.err, a: m.a }); try { conn.send({ t: 'err', msg: r.err }); } catch (e) { } return; }
       afterChange();
     }
   }
   function hostLost(conn) {
-    var cid = conn.peer; delete conns[cid];
+    var cid = conn.peer; dbg('host.conn.close', cid); delete conns[cid];
     if (S) {
       var sid = seatByConn[cid];
       if (sid !== undefined) { var st = S.seats[sid]; st.connected = false; st.type = 'bot'; log(st.name + ' отключился — играет компьютер.'); afterChange(); }
@@ -220,20 +278,24 @@
   function joinRoom(code) {
     if (code.length < 4) return toast('Введите код комнаты');
     if (typeof Peer === 'undefined') return toast('Онлайн недоступен: не загрузилась библиотека PeerJS (нужен интернет)');
-    mode = 'client'; online = true;
+    mode = 'client'; online = true; dbg('client.join', code);
     toast('Подключаюсь к комнате ' + code + '…');
     var done = false;
     function fail(msg) { if (done) return; done = true; toast(msg); leave(); }
     peer = new Peer(undefined, PEER_OPTS);
     var to = setTimeout(function () { fail('Не удалось подключиться: проверьте код, что хозяин не закрыл вкладку, и попробуйте ещё раз'); }, 25000);
-    peer.on('open', function () {
+    peer.on('open', function (id) {
+      dbg('client.peer.open', id);
       hostConn = peer.connect('zvd-' + code, { reliable: true });
-      hostConn.on('open', function () { done = true; clearTimeout(to); hostConn.send({ t: 'hello', name: sessionStorage.getItem('zvd-name') || '', token: myToken }); });
+      dbg('client.connect', 'zvd-' + code);
+      var iceT = setInterval(function () { try { var pc = hostConn.peerConnection; if (pc) { dbg('client.ice', { ice: pc.iceConnectionState, conn: pc.connectionState, sig: pc.signalingState }); if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed' || pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'closed') clearInterval(iceT); } } catch (e) { } }, 1500); setTimeout(function () { clearInterval(iceT); }, 30000);
+      hostConn.on('open', function () { dbg('client.conn.open'); done = true; clearTimeout(to); hostConn.send({ t: 'hello', name: sessionStorage.getItem('zvd-name') || '', token: myToken }); });
       hostConn.on('data', clientGot);
-      hostConn.on('error', function () { clearTimeout(to); fail('Ошибка соединения с хозяином'); });
-      hostConn.on('close', function () { if (mode === 'client' && done) { toast('Связь с хозяином потеряна'); leave(); } });
+      hostConn.on('error', function (er) { dbg('client.conn.error', String(er && er.message || er)); clearTimeout(to); fail('Ошибка соединения с хозяином'); });
+      hostConn.on('close', function () { dbg('client.conn.close'); if (mode === 'client' && done) { toast('Связь с хозяином потеряна'); leave(); } });
     });
     peer.on('error', function (e) {
+      dbg('client.peer.error', { type: e.type, msg: String(e.message || e) });
       clearTimeout(to);
       if (e.type === 'peer-unavailable') return fail('Комната с кодом ' + code + ' не найдена. Хозяин должен держать вкладку открытой.');
       if (e.type === 'network' || e.type === 'server-error' || e.type === 'socket-error') return fail('Нет связи с сервером соединений PeerJS. Проверьте интернет или VPN.');
@@ -241,6 +303,7 @@
     });
   }
   function clientGot(m) {
+    dbg('client.rx', { t: m.t, seq: m.state && m.state.seq, phase: m.state && m.state.phase, seat: m.seat });
     if (m.t === 'full') { toast('Комната занята или игра уже идёт'); return leave(); }
     if (m.t === 'welcome') { mySeat = m.seat; lobby = lobby || { seats: [] }; $('lobby-online').classList.add('hidden'); show('lobby'); }
     if (m.t === 'lobby') { lobby = m.lobby; if (!$('lobby').classList.contains('active') && !G) show('lobby'); renderLobby(); }
@@ -251,12 +314,14 @@
 
   // ---------------- игра: общий цикл ----------------
   function act(a) {
+    dbg('act', a);
     if (mode === 'client') return hostConn.send({ t: 'action', a: a });
     var r = Z.applyAction(S, mySeat, a);
-    if (!r.ok) return toast(r.err);
+    if (!r.ok) { dbg('act.rejected', r.err); return toast(r.err); }
     afterChange();
   }
   function afterChange() {
+    if (S) dbg('state', { seq: S.seq, phase: S.phase, turn: S.turn, actor: S.actor });
     G = Z.viewFor(S);
     bcast({ t: 'state', state: G });
     render();
@@ -270,9 +335,10 @@
     botTimer = setTimeout(function () {
       if (!S || S.phase === 'over') return;
       var a = Z.botAct(S);
+      dbg('bot', { seat: S.actor, phase: S.phase, a: a });
       if (!a) return;
       var r = Z.applyAction(S, S.actor, a);
-      if (!r.ok) { console.warn('bot error', r.err, a); a = { t: 'endTurn' }; Z.applyAction(S, S.actor, a); }
+      if (!r.ok) { dbg('bot.rejected', { err: r.err, a: a }); console.warn('bot error', r.err, a); a = { t: 'endTurn' }; Z.applyAction(S, S.actor, a); }
       afterChange();
     }, S.spin && S.spin.id !== lastSpinId ? 1800 : 1100);
   }
@@ -534,5 +600,5 @@
     Z.ITEM_KEYS.forEach(function (k) { if (me.inv[k] > 0) { add(k, me.inv[k]); any = true; } });
     if (!any) box.appendChild(el('div', 'perk', 'Рюкзак пуст.'));
   }
-  window.__zvd = { get S() { return S; }, get G() { return G; }, act: act };
+  window.__zvd = { get S() { return S; }, get G() { return G; }, act: act, report: function () { return buildReport(); } };
 })();

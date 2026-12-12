@@ -220,25 +220,31 @@
   // ---------- достижимость ----------
   // для игрока: возвращает {cell:path} для клеток, где можно закончить ход
   function reachable(S, seatId) {
-    var s = S.seats[seatId], start = s.pos, steps = S.moveLeft;
-    var best = {}; best[start] = { d: 0, from: -1 };
-    var q = [start], res = {};
-    while (q.length) {
-      var cur = q.shift(), d = best[cur].d;
-      if (d >= steps) continue;
+    // как в оригинале: идти нужно ровно на выпавшее число клеток (по простому пути, без возврата в клетку).
+    // Раньше можно остановиться только на закрытой карточке / открытом монстре.
+    // Если ровно на столько дойти некуда — идём на максимально возможное число клеток.
+    var s = S.seats[seatId], steps = S.moveLeft, start = s.pos;
+    var res = {}, fb = {}, maxD = 0, visited = {}, path = [start];
+    visited[start] = true;
+    function dfs(cur, d) {
       neighbors(S, cur).forEach(function (j) {
-        if (best[j] !== undefined) return;
-        var cell = S.cells[j];
-        best[j] = { d: d + 1, from: cur };
-        var occupiedByPlayer = S.seats.some(function (o) { return o.id !== seatId && o.role === 'survivor' && o.alive && o.pos === j; });
+        if (visited[j]) return;
+        var cell = S.cells[j], d1 = d + 1;
+        var occ = S.seats.some(function (o) { return o.id !== seatId && o.role === 'survivor' && o.alive && o.pos === j; });
         var stop = !!(cell.card && !cell.open) || !!cell.mon;
-        var canEnd = !occupiedByPlayer || isMulti(j);
-        if (j === S.fleeFrom) canEnd = false;
-        if (canEnd) res[j] = pathTo(best, j);
-        if (!stop) q.push(j);
+        var canEnd = (!occ || isMulti(j)) && j !== S.fleeFrom;
+        visited[j] = true; path.push(j);
+        if (canEnd) {
+          if ((stop || d1 === steps) && !res[j]) res[j] = path.slice();
+          if (d1 > maxD) { maxD = d1; fb = {}; }
+          if (d1 === maxD && !fb[j]) fb[j] = path.slice();
+        }
+        if (!stop && d1 < steps) dfs(j, d1);
+        path.pop(); delete visited[j];
       });
     }
-    return res;
+    if (steps > 0) dfs(start, 0);
+    return Object.keys(res).length ? res : fb;
   }
   function pathTo(best, j) { var p = []; while (j !== -1) { p.unshift(j); j = best[j].from; } return p; }
 

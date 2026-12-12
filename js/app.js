@@ -527,7 +527,7 @@
       });
       if (heal) box.appendChild(heal);
     } else if (ph === 'move') {
-      hint.textContent = 'Выберите зелёную клетку (до ' + G.moveLeft + ' шагов). Закрытая карточка останавливает.';
+      hint.textContent = 'Выберите зелёную клетку (ровно ' + G.moveLeft + ' шаг. по прямой; раньше можно остановиться только на закрытой карточке).';
     } else if (ph === 'combat') {
       var mon = G.cells[G.combat.cell].mon;
       hint.textContent = mon ? Z.NAMES[mon.type] + ' нападает! У вас ' + me.hp + ' жизн.' : '';

@@ -193,3 +193,10 @@ button.sm{padding:6px 10px;font-size:13px}
 #ev-count{position:absolute;top:8px;right:14px;font-size:15px;color:#8a9285}
 #ev-next{width:100%;font-size:26px;padding:16px}
 @media(max-width:900px){#side{width:100%}#ev-text{font-size:22px}}
+
+#ev-btns{display:flex;flex-direction:column;gap:10px;width:100%}
+#ev-btns button{font-size:24px;padding:16px;border-radius:12px;background:#233323;border:2px solid #4d7a3a;color:#eaf5df}
+#ev-btns button.big{background:linear-gradient(#a8261e,#6e130e);border-color:#d9534f;color:#fff;font-size:28px}
+#ev-btns button:disabled{opacity:.5}
+.ev-hint{font-family:'Special Elite',serif;font-size:20px;color:#c4cdb8;margin-top:4px}
+#ev-res .hp{color:#ff5a5a;letter-spacing:3px;font-size:34px}

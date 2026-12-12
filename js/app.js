@@ -475,12 +475,13 @@
       steps.push({ text: m, img: evImg(m), sound: snd, bad: /кусает|съеден|погиб|победили/.test(m), good: /убит!|уничтожен|находит|уезжает|побеждает|ключ|заправляет/.test(m) });
     });
     evq = evq.concat(steps);
-    if (steps.length && !evOpen) nextEv();
+    if (steps.length && (!evOpen || (evStep && evStep.combat))) nextEv();
   }
   function evBusy() { return evOpen; }
   function nextEv() {
     var box = $('ev');
-    if (!evq.length) { closeEv(); return; }
+    if (!evq.length) { if (needCombat()) { showCombat(); return; } closeEv(); return; }
+    $('ev-btns').classList.add('hidden'); $('ev-next').classList.remove('hidden'); $('ev-skip').classList.remove('hidden');
     evOpen = true; evDone = true; clearTimeout(evTimer);
     var s = evStep = evq.shift();
     box.classList.remove('hidden'); $('actions').classList.add('locked');
@@ -504,10 +505,32 @@
       wh.classList.add('hidden');
       if (s.img) { im.src = s.img; im.classList.remove('hidden'); } else im.classList.add('hidden');
       if (s.sound) A.play(s.sound);
-      $('ev-next').textContent = evq.length ? 'Дальше ▶' : 'Понятно ▶';
+      $('ev-next').textContent = (evq.length || needCombat()) ? 'Дальше ▶' : 'Понятно ▶';
     }
   }
+  // бой прямо в центре: после показа событий вертушка и действия остаются в окне
+  function needCombat() { return !!(G && G.phase === 'combat' && G.actor === mySeat && G.combat && G.cells[G.combat.cell] && G.cells[G.combat.cell].mon); }
+  function showCombat() {
+    var mon = G.cells[G.combat.cell].mon, me = G.seats[mySeat];
+    evOpen = true; evDone = true; evStep = { combat: true }; clearTimeout(evTimer);
+    $('ev').classList.remove('hidden'); $('actions').classList.add('locked');
+    var card = $('ev-card'); card.className = 'ev-card bad'; void card.offsetWidth; card.classList.add('pop');
+    $('ev-wheel').classList.add('hidden'); $('ev-count').textContent = '';
+    var im = $('ev-img'); im.src = 'img/' + mon.type + '.jpg'; im.classList.remove('hidden');
+    $('ev-text').textContent = 'Бой: ' + Z.NAMES[mon.type] + '!';
+    var res = $('ev-res'); res.classList.remove('show');
+    var hint = mon.type === 'boss' ? 'Убить Болотный ужас можно только гранатомётом.' : (Z.hasCold(me) || Z.hasFire(me)) ? 'У вас есть оружие: ' + [Z.hasCold(me) ? '⚔ шпаги' : '', Z.hasFire(me) ? '🎯 прицел' : ''].filter(Boolean).join(' и ') + ' убьют монстра.' : 'У вас нет оружия: спасёт только 🏃 побег или граната.';
+    res.innerHTML = '<span class="hp">' + '♥'.repeat(Math.max(0, me.hp)) + '</span><div class="ev-hint">' + hint + '</div>';
+    var bx = $('ev-btns'); bx.innerHTML = ''; bx.classList.remove('hidden');
+    function add(txt, a, cls) { var b = el('button', cls || '', txt); b.onclick = function () { Array.prototype.forEach.call(bx.children, function (x) { x.disabled = true; }); act(a); }; bx.appendChild(b); }
+    add('🎲 Крутить вертушку', { t: 'spin' }, 'big');
+    if (me.inv.grenade > 0 && mon.type !== 'boss') add('💣 Применить гранату (' + me.inv.grenade + ')', { t: 'grenade' });
+    if (me.inv.launcher > 0 && mon.type === 'boss') add('🚀 Выстрелить из гранатомёта', { t: 'launcher' });
+    if (me.inv.medkit > 0) add('💊 Аптечка (' + me.inv.medkit + ')', { t: 'heal' });
+    $('ev-next').classList.add('hidden'); $('ev-skip').classList.add('hidden');
+  }
   function closeEv() {
+    $('ev-btns').classList.add('hidden');
     evOpen = false; evq = []; clearTimeout(evTimer);
     $('ev').classList.add('hidden'); $('actions').classList.remove('locked');
     if (G && G.phase === 'over' && !render.shown) { render.shown = true; setTimeout(showOver, 300); }
@@ -567,6 +590,8 @@
     else tb.innerHTML = 'Ходит: <b style="color:' + COLORS[G.turn] + '">' + esc(G.seats[G.turn].name) + '</b>' + (G.seats[G.turn].role === 'monster' ? ' (за монстров)' : '') + (G.actor !== G.turn ? '<br>Действует: <b style="color:' + COLORS[G.actor] + '">' + esc(actor.name) + '</b>' : '');
 
     enqueueEvents();
+    if (evOpen && evStep && evStep.combat) { if (needCombat()) showCombat(); else closeEv(); }
+    else if (!evOpen && needCombat()) showCombat();
     firstRender = false;
 
     playEvents(me);

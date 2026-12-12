@@ -206,3 +206,7 @@ button.sm{padding:6px 10px;font-size:13px}
 .lg i{flex:none;width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-style:normal;font-size:22px;border:2px solid #000}
 #ev-legend .lg:only-child{justify-content:center}
 #spinlegend .lg{font-size:16px}#spinlegend .lg i{width:30px;height:30px;font-size:17px}
+
+.big-n.flick{display:inline-block;filter:blur(1.5px);transform:scale(1.15)}
+.ev-card.shake{animation:evshake .12s infinite}
+@keyframes evshake{0%{transform:translate(0,0)}25%{transform:translate(2px,-1px)}50%{transform:translate(-2px,1px)}75%{transform:translate(1px,2px)}100%{transform:translate(0,0)}}

@@ -426,7 +426,7 @@
       var i = idx[Math.floor(Math.random() * idx.length)] || 0;
       var center = (i + .5) * A + (Math.random() - .5) * A * .55;
       var base = -center, cur = box._rot;
-      var tgt = ms ? base + 360 * Math.ceil((cur - base) / 360 + 3) : base;
+      var tgt = ms ? base + 360 * Math.ceil((cur - base) / 360 + 5) : base;
       clearInterval(box._iv);
       sp.style.transition = 'none';
       if (ms) {
@@ -510,11 +510,18 @@
       var w = buildWheel(s.spin.kind, Math.min(300, Math.round($('board').offsetWidth * .5))); wh.appendChild(w);
       evDone = false;
       var shown = s.spin.kind === 'num' ? '<span class="big-n">' + s.spin.val + '</span>' : esc(ICON[s.spin.val]);
-      w.spinTo(s.spin.val, 3200);
+      w.spinTo(s.spin.val, 3600);
       A.play('spin');
-      evStep.finish = function () { if (evDone) return; evDone = true; clearTimeout(evTimer); w.snap(); rs.innerHTML = shown; rs.classList.add('show'); setSideWheel(s.spin); $('ev-next').textContent = 'Дальше ▶'; A.play('tick'); };
+      evStep.finish = function () { if (evDone) return; evDone = true; clearTimeout(evTimer); clearInterval(evStep.fl); card.classList.remove('shake'); w.snap(); rs.innerHTML = shown; rs.classList.add('show'); setSideWheel(s.spin); $('ev-next').textContent = 'Дальше ▶'; A.play('tick'); };
       rs.classList.remove('show');
-      evTimer = setTimeout(evStep.finish, 3300);
+      evTimer = setTimeout(evStep.finish, 3700);
+      // быстрое мелькание значений, как на игровом автомате — видно, что вертушка крутится
+      var pool = s.spin.kind === 'num' ? ['1', '2', '3', '4', '5'] : ['sword', 'aim', 'teeth', 'run'], lastv = -1;
+      card.classList.add('shake'); rs.classList.add('show');
+      evStep.fl = setInterval(function () {
+        var i; do { i = Math.floor(Math.random() * pool.length); } while (i === lastv); lastv = i;
+        rs.innerHTML = s.spin.kind === 'num' ? '<span class="big-n flick">' + pool[i] + '</span>' : '<span class="big-n flick">' + CEMO[pool[i]] + '</span>';
+      }, 90);
       $('ev-next').textContent = 'Пропустить вращение';
     } else {
       wh.classList.add('hidden'); $('ev-legend').innerHTML = '';

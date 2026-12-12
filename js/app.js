@@ -423,9 +423,19 @@
       var center = (i + .5) * A + (Math.random() - .5) * A * .55;
       var base = -center, cur = box._rot;
       var tgt = ms ? base + 360 * Math.ceil((cur - base) / 360 + 3) : base;
-      sp.style.transition = ms ? 'transform ' + ms + 'ms cubic-bezier(.12,.6,.12,1)' : 'none';
-      sp.style.transform = 'rotate(' + tgt + 'deg)'; box._rot = tgt;
+      clearInterval(box._iv);
+      sp.style.transition = 'none';
+      if (ms) {
+        var t0 = performance.now();
+        box._iv = setInterval(function () {
+          var k = Math.min(1, (performance.now() - t0) / ms), e = 1 - Math.pow(1 - k, 3);
+          sp.style.transform = 'rotate(' + (cur + (tgt - cur) * e) + 'deg)';
+          if (k >= 1) clearInterval(box._iv);
+        }, 16);
+      } else sp.style.transform = 'rotate(' + tgt + 'deg)';
+      box._rot = tgt;
     };
+    box.snap = function () { clearInterval(box._iv); sp.style.transition = 'none'; sp.style.transform = 'rotate(' + box._rot + 'deg)'; };
     return box;
   }
   var sideWheel = {};
@@ -497,7 +507,7 @@
       var shown = s.spin.kind === 'num' ? '<span class="big-n">' + s.spin.val + '</span>' : esc(ICON[s.spin.val]);
       w.spinTo(s.spin.val, 3200);
       A.play('spin');
-      evStep.finish = function () { if (evDone) return; evDone = true; clearTimeout(evTimer); w.spinTo(s.spin.val, 0); rs.innerHTML = shown; rs.classList.add('show'); setSideWheel(s.spin); $('ev-next').textContent = 'Дальше ▶'; A.play('tick'); };
+      evStep.finish = function () { if (evDone) return; evDone = true; clearTimeout(evTimer); w.snap(); rs.innerHTML = shown; rs.classList.add('show'); setSideWheel(s.spin); $('ev-next').textContent = 'Дальше ▶'; A.play('tick'); };
       rs.classList.remove('show');
       evTimer = setTimeout(evStep.finish, 3300);
       $('ev-next').textContent = 'Пропустить вращение';

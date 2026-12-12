@@ -8,6 +8,12 @@
   var $ = function (id) { return document.getElementById(id); };
   var el = function (tag, cls, html) { var e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
 
+  var PEER_OPTS = { config: { iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
+    { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+    { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' }
+  ] } };
   var mode = 'none';          // 'host' | 'client'
   var online = false;
   var S = null;               // полное состояние (только у хоста)
@@ -42,7 +48,7 @@
   $('b-join').onclick = function () { joinRoom($('join-code').value.trim().toUpperCase()); };
   $('b-back').onclick = $('b-leave').onclick = leave;
   var q = new URLSearchParams(location.search).get('room');
-  if (q) { $('join-code').value = q.toUpperCase(); }
+  if (q) { $('join-code').value = q.toUpperCase(); setTimeout(function () { joinRoom(q.toUpperCase()); }, 400); }
 
   function leave() {
     clearTimeout(botTimer); A.stopAmbient();
@@ -57,7 +63,7 @@
     mode = 'host'; online = isOnline; mySeat = 0;
     lobby = { seats: [
       { type: 'human', name: sessionStorage.getItem('zvd-name') || 'Игрок', char: 'sasha', token: myToken, connId: 'host' },
-      { type: 'bot', name: BOT_NAMES[0], char: 'nastya' },
+      { type: isOnline ? 'human' : 'bot', name: BOT_NAMES[0], char: 'nastya' },
       { type: 'empty', name: BOT_NAMES[1], char: 'nadya' },
       { type: 'empty', name: BOT_NAMES[2], char: 'max' },
       { type: 'empty', name: BOT_NAMES[3], char: 'boris' }
@@ -71,11 +77,11 @@
     var code = makeCode();
     $('room-code').textContent = code;
     if (typeof Peer === 'undefined') { $('lobby-msg').textContent = 'Не загрузилась библиотека PeerJS: онлайн недоступен (нужен интернет).'; return; }
-    peer = new Peer('zvd-' + code);
+    peer = new Peer('zvd-' + code, PEER_OPTS);
     peer.on('open', function () { $('lobby-msg').textContent = 'Комната открыта. Ждём игроков…'; });
     peer.on('error', function (e) {
       if (e.type === 'unavailable-id' && (tries || 0) < 5) { try { peer.destroy(); } catch (x) { } openPeerHost((tries || 0) + 1); }
-      else $('lobby-msg').textContent = 'Ошибка сети: ' + e.type;
+      else $('lobby-msg').textContent = 'Ошибка сети: ' + e.type + (e.type === 'network' || e.type === 'server-error' || e.type === 'socket-error' ? ' — нет связи с сервером PeerJS (интернет/VPN/блокировка).' : '');
     });
     peer.on('connection', function (conn) {
       conn.on('data', function (m) { hostGot(conn, m); });
@@ -173,8 +179,10 @@
         conn.send({ t: 'full' }); return;
       }
       var i = lobby.seats.findIndex(function (s) { return s.type === 'human' && !s.connId; });
+      if (i < 0) i = lobby.seats.findIndex(function (s, k) { return k > 0 && s.type === 'empty'; });
+      if (i < 0) i = lobby.seats.findIndex(function (s, k) { return k > 0 && s.type === 'bot'; });
       if (i < 0) { conn.send({ t: 'full' }); return; }
-      var seat = lobby.seats[i]; seat.connId = cid; seat.token = m.token; seat.name = m.name || 'Игрок';
+      var seat = lobby.seats[i]; seat.type = 'human'; seat.connId = cid; seat.token = m.token; seat.name = m.name || ('Игрок ' + (i + 1));
       var taken = lobby.seats.map(function (s, j) { return j !== i && s.type !== 'empty' ? s.char : null; });
       if (taken.indexOf(seat.char) >= 0) seat.char = freeChar(taken);
       conns[cid] = conn; conn.send({ t: 'welcome', seat: i });
@@ -211,17 +219,26 @@
   // ---------------- сеть: клиент ----------------
   function joinRoom(code) {
     if (code.length < 4) return toast('Введите код комнаты');
-    if (typeof Peer === 'undefined') return toast('Онлайн недоступен: PeerJS не загрузился');
+    if (typeof Peer === 'undefined') return toast('Онлайн недоступен: не загрузилась библиотека PeerJS (нужен интернет)');
     mode = 'client'; online = true;
-    peer = new Peer();
+    toast('Подключаюсь к комнате ' + code + '…');
+    var done = false;
+    function fail(msg) { if (done) return; done = true; toast(msg); leave(); }
+    peer = new Peer(undefined, PEER_OPTS);
+    var to = setTimeout(function () { fail('Не удалось подключиться: проверьте код, что хозяин не закрыл вкладку, и попробуйте ещё раз'); }, 25000);
     peer.on('open', function () {
       hostConn = peer.connect('zvd-' + code, { reliable: true });
-      var to = setTimeout(function () { toast('Комната не найдена'); leave(); }, 9000);
-      hostConn.on('open', function () { clearTimeout(to); hostConn.send({ t: 'hello', name: sessionStorage.getItem('zvd-name') || 'Игрок', token: myToken }); });
+      hostConn.on('open', function () { done = true; clearTimeout(to); hostConn.send({ t: 'hello', name: sessionStorage.getItem('zvd-name') || '', token: myToken }); });
       hostConn.on('data', clientGot);
-      hostConn.on('close', function () { if (mode === 'client') { toast('Связь с хозяином потеряна'); leave(); } });
+      hostConn.on('error', function () { clearTimeout(to); fail('Ошибка соединения с хозяином'); });
+      hostConn.on('close', function () { if (mode === 'client' && done) { toast('Связь с хозяином потеряна'); leave(); } });
     });
-    peer.on('error', function (e) { toast('Ошибка сети: ' + e.type); if (!hostConn || !hostConn.open) leave(); });
+    peer.on('error', function (e) {
+      clearTimeout(to);
+      if (e.type === 'peer-unavailable') return fail('Комната с кодом ' + code + ' не найдена. Хозяин должен держать вкладку открытой.');
+      if (e.type === 'network' || e.type === 'server-error' || e.type === 'socket-error') return fail('Нет связи с сервером соединений PeerJS. Проверьте интернет или VPN.');
+      fail('Ошибка сети: ' + e.type);
+    });
   }
   function clientGot(m) {
     if (m.t === 'full') { toast('Комната занята или игра уже идёт'); return leave(); }

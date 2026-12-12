@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Зомби в доме — 3D поле (прототип)</title>
+<style>
+  html,body{margin:0;height:100%;background:#050705;overflow:hidden;font-family:Georgia,serif;color:#d8dccf}
+  #c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+  #ui{position:fixed;left:12px;top:12px;max-width:min(420px,calc(100vw - 24px));z-index:5}
+  h1{margin:0 0 6px;font-size:30px;color:#c0392b;text-shadow:0 0 16px #600,0 2px 0 #000;letter-spacing:2px}
+  #hint{font-size:15px;line-height:1.4;color:#b9c2b0;background:#000a;border:1px solid #2a332a;border-radius:10px;padding:8px 12px}
+  #btns{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);display:flex;gap:8px;flex-wrap:wrap;justify-content:center;z-index:5;width:calc(100vw - 20px)}
+  button{font:inherit;font-size:17px;background:linear-gradient(#a8261e,#6e130e);border:1px solid #d9534f;color:#fff;padding:10px 16px;border-radius:10px;cursor:pointer;box-shadow:0 4px 14px #000a}
+  button:hover{filter:brightness(1.2)} button.on{background:linear-gradient(#2d6a2d,#1c4a1c);border-color:#7fbf4d}
+  #toast{position:fixed;left:50%;top:14px;transform:translateX(-50%);background:#1c241cdd;border:2px solid #7fbf4d;border-radius:12px;padding:10px 20px;font-size:22px;opacity:0;transition:.3s;pointer-events:none;z-index:6}
+  #toast.on{opacity:1} #toast.bad{border-color:#d9392e}
+  #load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#050705;font-size:24px;z-index:9}
+</style>
+<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="ui"><h1>Зомби в доме · 3D</h1><div id="hint">Тяните мышью — вращать поле. Колесо — приблизить. Правая кнопка — сдвинуть. <b>Нажмите на карточку</b>, чтобы перевернуть её.</div></div>
+<div id="toast"></div>
+<div id="btns">
+  <button id="b-top">⬇ Сверху</button>
+  <button id="b-ang">◢ Под углом</button>
+  <button id="b-low">◣ Вровень</button>
+  <button id="b-auto">↻ Автовращение</button>
+  <button id="b-new">🎲 Перемешать карточки</button>
+</div>
+<div id="load">Загрузка…</div>
+<script src="js/engine.js"></script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const Z = window.ZVD, N = 12, H = 0.7;
+const $ = id => document.getElementById(id);
+const cvs = $('c');
+const renderer = new THREE.WebGLRenderer({ canvas: cvs, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x070b10);
+scene.fog = new THREE.Fog(0x070b10, 22, 48);
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+camera.position.set(0, 13, 14);
+const controls = new OrbitControls(camera, cvs);
+controls.target.set(0, 0, 0); controls.enableDamping = true; controls.dampingFactor = 0.08;
+controls.minDistance = 4; controls.maxDistance = 30; controls.maxPolarAngle = Math.PI / 2 - 0.05;
+controls.autoRotateSpeed = 1.2;
+
+const loader = new THREE.TextureLoader();
+const texCache = {};
+function tex(url, opt) {
+  const k = url + (opt || '');
+  if (texCache[k]) return texCache[k];
+  const t = loader.load(url); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  if (opt === 'mirror') { t.wrapS = THREE.RepeatWrapping; t.repeat.x = -1; t.offset.x = 1; }
+  return texCache[k] = t;
+}
+const cx = c => c + 0.5 - N / 2, cz = r => r + 0.5 - N / 2;
+
+// ---------- свет ----------
+scene.add(new THREE.HemisphereLight(0x8899cc, 0x24402a, 1.25));
+const moon = new THREE.DirectionalLight(0xaabbee, 1.6);
+moon.position.set(-8, 16, 7); moon.castShadow = true;
+moon.shadow.mapSize.set(2048, 2048);
+Object.assign(moon.shadow.camera, { left: -10, right: 10, top: 10, bottom: -10, near: 1, far: 40 });
+moon.shadow.bias = -0.0004; scene.add(moon);
+
+// ---------- земля и пол ----------
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(120, 120), new THREE.MeshStandardMaterial({ color: 0x15281a, roughness: 1 }));
+ground.rotation.x = -Math.PI / 2; ground.position.y = -0.03; ground.receiveShadow = true; scene.add(ground);
+function floorPlane(url, x, z, w, h, y, transparent) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: tex(url), roughness: 0.9, transparent: !!transparent }));
+  m.rotation.x = -Math.PI / 2; m.position.set(x, y, z); m.receiveShadow = true; scene.add(m); return m;
+}
+const yard = floorPlane('img/map/yard.jpg', 0, 0, N, N, 0, false);
+yard.material.metalness = 0;
+floorPlane('img/map/grave.webp', cx(1) , cz(6), 3, 3, 0.006, true);
+floorPlane('img/map/sand.webp', cx(10), cz(10), 3, 3, 0.006, true);
+floorPlane('img/map/carred.webp', cx(10.5) , cz(0.5), 2.2, 2.2, 0.008, true);
+floorPlane('img/map/caryellow.webp', cx(0.5), cz(10.5), 2.2, 2.2, 0.008, true);
+
+const ROOM_IMG = { K: 'k', B: 'b', T: 't', C: 'c', L: 'l', H: 'h', S: 's' };
+const roomCenters = [];
+Object.keys(ROOM_IMG).forEach(ch => {
+  let x1 = 99, y1 = 99, x2 = -1, y2 = -1;
+  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) if (Z.ROOMS[r][c] === ch) { x1 = Math.min(x1, c); y1 = Math.min(y1, r); x2 = Math.max(x2, c + 1); y2 = Math.max(y2, r + 1); }
+  const w = x2 - x1, h = y2 - y1, x = x1 + w / 2 - N / 2, z = y1 + h / 2 - N / 2;
+  const f = floorPlane('img/map/' + ROOM_IMG[ch] + '.jpg', x, z, w, h, 0.012, false);
+  f.material.roughness = 0.6;
+  roomCenters.push([x, z, w, h]);
+  const pl = new THREE.PointLight(0xffa860, 5, 6.5, 1.5); pl.position.set(x, 1.3, z); scene.add(pl);
+});
+
+// ---------- стены ----------
+const wallMat = new THREE.MeshStandardMaterial({ color: 0x4a3d34, roughness: 0.95 });
+const frameMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.8 });
+const glassMat = new THREE.MeshStandardMaterial({ color: 0x9fc4d8, transparent: true, opacity: 0.22, roughness: 0.1, emissive: 0x223344 });
+function box(w, h, d, mat, x, y, z, cast = true) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z); m.castShadow = cast; m.receiveShadow = true; scene.add(m); return m;
+}
+// вертикаль: wall along z at x; горизонталь: along x at z
+function wallSeg(x, z, vertical, type) {
+  const L = 1.0, T = 0.1;
+  const sx = vertical ? T : L, sz = vertical ? L : T;
+  const along = (off, len, h, y, mat) => vertical ? box(T, h, len, mat, x, y, z + off, true) : box(len, h, T, mat, x + off, y, z, true);
+  if (!type) { box(sx + (vertical ? 0 : T), H, sz + (vertical ? T : 0), wallMat, x, H / 2, z); return; }
+  if (type === 'd') {
+    along(-0.4, 0.2, H, H / 2, wallMat); along(0.4, 0.2, H, H / 2, wallMat);
+    along(0, 0.6, 0.18, H - 0.09, frameMat);
+    along(-0.3, 0.05, H - 0.18, (H - 0.18) / 2, frameMat); along(0.3, 0.05, H - 0.18, (H - 0.18) / 2, frameMat);
+  } else {
+    along(0, L, 0.22, 0.11, wallMat); along(0, L, 0.2, H - 0.1, wallMat);
+    along(-0.43, 0.14, H - 0.42, 0.22 + (H - 0.42) / 2, wallMat); along(0.43, 0.14, H - 0.42, 0.22 + (H - 0.42) / 2, wallMat);
+    const g = vertical ? box(0.02, H - 0.42, 0.72, glassMat, x, 0.22 + (H - 0.42) / 2, z, false) : box(0.72, H - 0.42, 0.02, glassMat, x, 0.22 + (H - 0.42) / 2, z, false);
+    along(0, 0.74, 0.05, 0.22, frameMat);
+  }
+}
+for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+  const a = Z.ROOMS[r][c];
+  if (c < N - 1 && a !== Z.ROOMS[r][c + 1]) {
+    const e = Z.MAP_EDGES[Z.ek(Z.idx(r, c), Z.idx(r, c + 1))]; wallSeg(c + 1 - N / 2, cz(r), true, e && e.t);
+  }
+  if (r < N - 1 && a !== Z.ROOMS[r + 1][c]) {
+    const e = Z.MAP_EDGES[Z.ek(Z.idx(r, c), Z.idx(r + 1, c))]; wallSeg(cx(c), r + 1 - N / 2, false, e && e.t);
+  }
+}
+
+// ---------- деревья вокруг ----------
+function tree(x, z, s) {
+  const g = new THREE.Group();
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.1 * s, 0.14 * s, 0.9 * s, 6), new THREE.MeshStandardMaterial({ color: 0x2b1d12, roughness: 1 }));
+  trunk.position.y = 0.45 * s; trunk.castShadow = true; g.add(trunk);
+  const gm = new THREE.MeshStandardMaterial({ color: 0x1d4a26, roughness: 1, flatShading: true });
+  for (let i = 0; i < 4; i++) {
+    const cone = new THREE.Mesh(new THREE.ConeGeometry((1.0 - i * 0.2) * s, 1.1 * s, 7), gm);
+    cone.position.y = (1.0 + i * 0.6) * s; cone.castShadow = true; g.add(cone);
+  }
+  g.position.set(x, 0, z); scene.add(g);
+}
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+for (let i = 0; i < 90; i++) {
+  const a = rnd() * Math.PI * 2, d = 8.4 + rnd() * 9;
+  const x = Math.cos(a) * d, z = Math.sin(a) * d;
+  if (Math.max(Math.abs(x), Math.abs(z)) < 6.8) continue;
+  tree(x, z, 0.8 + rnd() * 1.0);
+}
+
+// ---------- карточки ----------
+const cardGeo = new THREE.BoxGeometry(0.72, 0.025, 0.92);
+const edgeMat = new THREE.MeshStandardMaterial({ color: 0xd8cfae, roughness: 0.8 });
+const cards = [], standees = [], tweens = [];
+let game = null;
+
+function makeCard(cell, i) {
+  const r = Math.floor(i / N), c = i % N, card = cell.card;
+  const back = new THREE.MeshStandardMaterial({ map: tex('img/back.jpg'), roughness: 0.6 });
+  const face = new THREE.MeshStandardMaterial({ map: tex('img/' + card.type + '.jpg', 'mirror'), roughness: 0.6 });
+  const m = new THREE.Mesh(cardGeo, [edgeMat, edgeMat, back, face, edgeMat, edgeMat]);
+  m.position.set(cx(c), 0.03, cz(r)); m.rotation.y = (rnd() - 0.5) * 0.25;
+  m.castShadow = true; m.receiveShadow = true;
+  m.userData = { card, base: 0.03, flipped: false, i };
+  scene.add(m); cards.push(m);
+}
+const HERO_COL = ['#e74c3c', '#3498db', '#f1c40f', '#2ecc71', '#b36bd6'];
+function standee(type, x, z, color, rise) {
+  const g = new THREE.Group();
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.3, 0.06, 20), new THREE.MeshStandardMaterial({ color: color || '#444', roughness: 0.5 }));
+  base.position.y = 0.03; base.castShadow = true; g.add(base);
+  const m = new THREE.MeshStandardMaterial({ map: tex('img/' + type + '.jpg'), roughness: 0.6 });
+  const pic = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.84, 0.04), [edgeMat, edgeMat, edgeMat, edgeMat, m, m]);
+  pic.position.y = 0.06 + 0.42; pic.castShadow = true; g.add(pic);
+  g.position.set(x, 0.012, z); g.userData = { pic };
+  scene.add(g); standees.push(g);
+  if (rise) { g.scale.setScalar(0.01); tweens.push({ t0: performance.now(), dur: 500, f: p => g.scale.setScalar(0.01 + 0.99 * Math.min(1, p * 1.1)) }); }
+  return g;
+}
+function clearGame() {
+  cards.forEach(c => scene.remove(c)); cards.length = 0;
+  standees.forEach(s => scene.remove(s)); standees.length = 0;
+}
+function deal() {
+  clearGame();
+  game = Z.newGame(['sasha', 'nastya', 'nadya', 'max'].map((ch, i) => ({ name: 'P' + i, type: 'bot', char: ch })));
+  game.cells.forEach((cell, i) => { if (cell.card) makeCard(cell, i); });
+  game.seats.forEach((s, i) => {
+    const p = Z.rc(s.pos);
+    standee(s.char, cx(p[1]) + (i % 2 ? 0.2 : -0.2), cz(p[0]) + (i > 1 ? 0.2 : -0.2), HERO_COL[i]);
+  });
+}
+
+const NAMES = Z.NAMES;
+function toast(t, bad) { const e = $('toast'); e.textContent = t; e.className = 'on' + (bad ? ' bad' : ''); clearTimeout(toast.t); toast.t = setTimeout(() => e.className = bad ? 'bad' : '', 2200); }
+function flip(m) {
+  const d = m.userData; if (d.flipped) return; d.flipped = true;
+  const t0 = performance.now(), dur = 750;
+  tweens.push({ t0, dur, f: p => { const e = p < .5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2; m.rotation.z = Math.PI * e; m.position.y = d.base + Math.sin(p * Math.PI) * 1.1; },
+    done: () => {
+      const card = d.card;
+      if (card.kind === 'mon') {
+        toast('Монстр: ' + NAMES[card.type] + '!', true);
+        setTimeout(() => { scene.remove(m); cards.splice(cards.indexOf(m), 1); standee(card.type, m.position.x, m.position.z, '#8b1a1a', true); }, 900);
+      } else if (card.kind === 'item') toast('Находка: ' + NAMES[card.type]);
+      else { toast('Друг найден: ' + Z.CHARS[card.type].name); setTimeout(() => { scene.remove(m); cards.splice(cards.indexOf(m), 1); standee(card.type, m.position.x, m.position.z, '#2d6a2d', true); }, 900); }
+    } });
+}
+
+// ---------- ввод ----------
+const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
+let down = null, hover = null;
+function pick(ev) {
+  mouse.x = ev.clientX / innerWidth * 2 - 1; mouse.y = -(ev.clientY / innerHeight) * 2 + 1;
+  ray.setFromCamera(mouse, camera);
+  const h = ray.intersectObjects(cards.filter(c => !c.userData.flipped), false)[0];
+  return h ? h.object : null;
+}
+cvs.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
+cvs.addEventListener('pointerup', e => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 6) { const m = pick(e); if (m) flip(m); } down = null; });
+cvs.addEventListener('pointermove', e => { hover = pick(e); cvs.style.cursor = hover ? 'pointer' : 'grab'; });
+
+function view(pos, name) {
+  const from = camera.position.clone(), to = new THREE.Vector3(...pos), t0 = performance.now();
+  tweens.push({ t0, dur: 800, f: p => { const e = 1 - Math.pow(1 - p, 3); camera.position.lerpVectors(from, to, e); controls.target.lerp(new THREE.Vector3(0, 0, 0), e); } });
+}
+$('b-top').onclick = () => view([0, 19, 0.01]);
+$('b-ang').onclick = () => view([0, 13, 14]);
+$('b-low').onclick = () => view([0, 3.2, 15]);
+$('b-auto').onclick = e => { controls.autoRotate = !controls.autoRotate; e.currentTarget.classList.toggle('on', controls.autoRotate); };
+$('b-new').onclick = () => { deal(); toast('Новая раскладка'); };
+
+function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+
+deal();
+THREE.DefaultLoadingManager.onLoad = () => { $('load').style.display = 'none'; };
+setTimeout(() => { $('load').style.display = 'none'; }, 4000);
+
+function loop(now) {
+  requestAnimationFrame(loop);
+  for (let i = tweens.length - 1; i >= 0; i--) {
+    const t = tweens[i], p = Math.min(1, (now - t.t0) / t.dur); t.f(p);
+    if (p >= 1) { tweens.splice(i, 1); t.done && t.done(); }
+  }
+  cards.forEach(c => { if (!c.userData.flipped) { const target = c === hover ? c.userData.base + 0.12 : c.userData.base; c.position.y += (target - c.position.y) * 0.25; } });
+  standees.forEach(g => { g.rotation.y = Math.atan2(camera.position.x - g.position.x, camera.position.z - g.position.z); });
+  controls.update();
+  renderer.render(scene, camera);
+}
+requestAnimationFrame(loop);
+window.__3d = { scene, camera, controls, cards, flip, deal };
+</script>
+</body>
+</html>

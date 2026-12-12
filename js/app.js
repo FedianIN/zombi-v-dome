@@ -401,7 +401,11 @@
   var CSECT = ['sword', 'sword', 'sword', 'aim', 'aim', 'aim', 'teeth', 'teeth', 'teeth', 'teeth', 'run', 'run'];
   var CEMO = { sword: '⚔', aim: '🎯', teeth: '🦷', run: '🏃' };
   var CCOL = { sword: '#4d5f7a', aim: '#b9772a', teeth: '#a8261e', run: '#2d7a3a' };
-  var NCOL = ['#a8261e', '#2d6a2d', '#6a4a8a', '#b9772a', '#2d5f7a'];
+  var NCOL = ['#6b5a34', '#4a4128', '#6b5a34', '#4a4128', '#5a4c2e'];
+  function legend(kind) {
+    if (kind === 'num') return '<div class="lg"><b>Число</b> — на сколько клеток идти</div>';
+    return ['sword|Шпаги|убить, если есть холодное оружие', 'aim|Прицел|убить, если есть огнестрел', 'teeth|Зубы|вас кусают: −1 жизнь', 'run|Бегущий|побег: уходите и крутите ещё раз'].map(function (x) { var q = x.split('|'); return '<div class="lg"><i style="background:' + CCOL[q[0]] + '">' + CEMO[q[0]] + '</i><span><b>' + q[1] + '</b> — ' + q[2] + '</span></div>'; }).join('');
+  }
   // колесо вертушки: SVG, поворачивается так, чтобы под стрелкой оказался сектор с результатом
   function buildWheel(kind, size) {
     var secs = kind === 'num' ? ['1', '2', '3', '4', '5'] : CSECT, n = secs.length, A = 360 / n;
@@ -442,6 +446,7 @@
   function setSideWheel(sp) {
     var host = $('wheelside');
     if (!sideWheel[sp.kind]) sideWheel[sp.kind] = buildWheel(sp.kind, 150);
+    $('spinlegend').innerHTML = legend(sp.kind);
     host.innerHTML = ''; var w = sideWheel[sp.kind]; host.appendChild(w); w.spinTo(sp.val, 0);
     $('spinres').innerHTML = sp.kind === 'num' ? '<span class="big-n">' + sp.val + '</span>' : esc(ICON[sp.val]);
   }
@@ -501,7 +506,7 @@
     $('ev-count').textContent = evq.length ? 'ещё ' + evq.length : '';
     tx.textContent = s.text; rs.textContent = '';
     if (s.spin) {
-      im.classList.add('hidden'); wh.classList.remove('hidden'); wh.innerHTML = '';
+      im.classList.add('hidden'); wh.classList.remove('hidden'); wh.innerHTML = ''; $('ev-legend').innerHTML = legend(s.spin.kind);
       var w = buildWheel(s.spin.kind, Math.min(300, Math.round($('board').offsetWidth * .5))); wh.appendChild(w);
       evDone = false;
       var shown = s.spin.kind === 'num' ? '<span class="big-n">' + s.spin.val + '</span>' : esc(ICON[s.spin.val]);
@@ -512,7 +517,7 @@
       evTimer = setTimeout(evStep.finish, 3300);
       $('ev-next').textContent = 'Пропустить вращение';
     } else {
-      wh.classList.add('hidden');
+      wh.classList.add('hidden'); $('ev-legend').innerHTML = '';
       if (s.img) { im.src = s.img; im.classList.remove('hidden'); } else im.classList.add('hidden');
       if (s.sound) A.play(s.sound);
       $('ev-next').textContent = (evq.length || needCombat()) ? 'Дальше ▶' : 'Понятно ▶';
@@ -525,7 +530,7 @@
     evOpen = true; evDone = true; evStep = { combat: true }; clearTimeout(evTimer);
     $('ev').classList.remove('hidden'); $('actions').classList.add('locked');
     var card = $('ev-card'); card.className = 'ev-card bad'; void card.offsetWidth; card.classList.add('pop');
-    $('ev-wheel').classList.add('hidden'); $('ev-count').textContent = '';
+    $('ev-wheel').classList.add('hidden'); $('ev-count').textContent = ''; $('ev-legend').innerHTML = legend('combat');
     var im = $('ev-img'); im.src = 'img/' + mon.type + '.jpg'; im.classList.remove('hidden');
     $('ev-text').textContent = 'Бой: ' + Z.NAMES[mon.type] + '!';
     var res = $('ev-res'); res.classList.remove('show');

@@ -507,7 +507,7 @@
     tx.textContent = s.text; rs.textContent = '';
     if (s.spin) {
       im.classList.add('hidden'); wh.classList.remove('hidden'); wh.innerHTML = ''; $('ev-legend').innerHTML = legend(s.spin.kind);
-      var w = buildWheel(s.spin.kind, Math.min(300, Math.round($('board').offsetWidth * .5))); wh.appendChild(w);
+      var w = buildWheel(s.spin.kind, Math.min(300, Math.round($('board').offsetWidth * .5), Math.round(innerHeight * .34))); wh.appendChild(w);
       evDone = false;
       var shown = s.spin.kind === 'num' ? '<span class="big-n">' + s.spin.val + '</span>' : esc(ICON[s.spin.val]);
       w.spinTo(s.spin.val, 3600);
@@ -602,6 +602,12 @@
         c.appendChild(tk);
       }
     }
+    // данные подсветки для 3D-поля
+    var HL = { move: {}, atk: {}, mon: {}, sel: selMon };
+    Object.keys(reach).forEach(function (k) { HL.move[k] = 1; });
+    Object.keys(mreach).forEach(function (k) { (mreach[k].attack ? HL.atk : HL.move)[k] = 1; });
+    Object.keys(mvable).forEach(function (k) { if (selMon !== +k) HL.mon[k] = 1; });
+    if (window.ZVD3D) window.ZVD3D.update(G, HL);
     // доски на проходах
     document.querySelectorAll('#walls .bd').forEach(function (l) { var e = G.edges[l.getAttribute('data-bk')]; l.style.display = e && e.boarded ? '' : 'none'; });
     document.querySelectorAll('#walls .o').forEach(function (l) { var e = G.edges[l.getAttribute('data-k')]; l.style.opacity = e && e.boarded ? .35 : 1; });
@@ -748,5 +754,19 @@
     Z.ITEM_KEYS.forEach(function (k) { if (me.inv[k] > 0) { add(k, me.inv[k]); any = true; } });
     if (!any) box.appendChild(el('div', 'perk', 'Рюкзак пуст.'));
   }
-  window.__zvd = { get S() { return S; }, get G() { return G; }, act: act, report: function () { return buildReport(); } };
+  // ---------------- 3D / 2D ----------------
+  var is3D = localStorage.getItem('zvd-3d') !== '0', mod3d = null;
+  function set3D(on) {
+    is3D = on; localStorage.setItem('zvd-3d', on ? '1' : '0');
+    $('board').classList.toggle('m3d', on); $('b-3d').textContent = on ? '🧊 3D' : '▦ 2D'; $('b-view').classList.toggle('hidden', !on); $('b-top').classList.toggle('hidden', !on);
+    if (!on) { if (window.ZVD3D) window.ZVD3D.setActive(false); return; }
+    if (window.ZVD3D) { window.ZVD3D.setActive(true); return; }
+    if (mod3d) return;
+    mod3d = import('./board3d.js?v=20261212g').then(function (m) { m.init($('board')); if (G) window.ZVD3D.update(G, {}); window.ZVD3D.setActive(true); if (G) render(); }).catch(function (e) { dbg('3d.error', String(e && e.message || e)); mod3d = null; toast('3D недоступно в этом браузере — включён 2D'); set3D(false); });
+  }
+  $('b-3d').onclick = function () { set3D(!is3D); };
+  $('b-view').onclick = function () { if (window.ZVD3D) window.ZVD3D.resetView(); };
+  $('b-top').onclick = function () { if (window.ZVD3D) window.ZVD3D.topView(); };
+  set3D(is3D);
+  window.__zvd = { cellClick: function (i) { cellClick(i); }, get S() { return S; }, get G() { return G; }, act: act, report: function () { return buildReport(); } };
 })();
